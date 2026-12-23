@@ -9,21 +9,21 @@ const router: Router = Router();
 router.get(
     "/overview",
     authenticate,
-    authorize(Role.ADMIN, Role.PRINCIPAL),
+    authorize(Role.ADMIN, Role.PRINCIPAL, Role.VICE_PRINCIPAL),
     adminDashboardController.getAdminOverview
 );
 
 router.get(
     "/reports",
     authenticate,
-    authorize(Role.ADMIN, Role.PRINCIPAL),
+    authorize(Role.ADMIN, Role.PRINCIPAL, Role.VICE_PRINCIPAL),
     adminDashboardController.getAdminReport
 );
 
 router.get(
     "/system-health",
     authenticate,
-    authorize(Role.ADMIN, Role.PRINCIPAL),
+    authorize(Role.ADMIN, Role.PRINCIPAL, Role.VICE_PRINCIPAL),
     adminDashboardController.getSystemHealth
 );
 

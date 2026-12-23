@@ -1,6 +1,7 @@
-import { Prisma, Role, Weekday } from "@prisma/client";
+import { Prisma, Role, SystemAuditAction, Weekday } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
+import { recordAuditLog } from "../../utils/auditLog.js";
 import httpCode from "../../utils/httpStatus.js";
 
 type RoutinePayload = {
@@ -225,10 +226,26 @@ const createRoutine = async (
     });
 
     await assertNoConflict(payload);
-    return prisma.classRoutine.create({
+    const created = await prisma.classRoutine.create({
         data: payload,
         include: routineInclude,
     });
+
+    await recordAuditLog({
+        actorId: user.id,
+        actorRole: user.role,
+        action: SystemAuditAction.ROUTINE_CHANGED,
+        entityType: "ClassRoutine",
+        entityId: created.id,
+        summary: `Created class routine (${created.day} ${created.startTime}-${created.endTime})`,
+        metadata: {
+            subjectAssignmentId: created.subjectAssignmentId,
+            teacherId: created.teacherId,
+            roomId: created.roomId,
+        },
+    });
+
+    return created;
 };
 
 const getRoutines = async (
@@ -308,6 +325,15 @@ const deleteRoutine = async (
     }
 
     await prisma.classRoutine.delete({ where: { id } });
+
+    await recordAuditLog({
+        actorId: user.id,
+        actorRole: user.role,
+        action: SystemAuditAction.ROUTINE_CHANGED,
+        entityType: "ClassRoutine",
+        entityId: id,
+        summary: `Deleted class routine (${routine.day} ${routine.startTime}-${routine.endTime})`,
+    });
 };
 
 export const routineService = { createRoutine, getRoutines, deleteRoutine };

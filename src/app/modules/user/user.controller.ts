@@ -89,7 +89,8 @@ const updateUserStatus = catchAsync(
         const result = await userService.updateUserStatus(
             req.params.id as string,
             req.body,
-            req.user.id
+            req.user.id,
+            req.user.role
         );
 
         sendResponse(res, {
@@ -106,7 +107,8 @@ const updateUserRole = catchAsync(
         const result = await userService.updateUserRole(
             req.params.id as string,
             req.body,
-            req.user.id
+            req.user.id,
+            req.user.role
         );
 
         sendResponse(res, {
@@ -140,7 +142,8 @@ const deleteUser = catchAsync(
     async (req: Request, res: Response, _next: NextFunction) => {
         const result = await userService.deleteUser(
             req.params.id as string,
-            req.user.id
+            req.user.id,
+            req.user.role
         );
 
         sendResponse(res, {

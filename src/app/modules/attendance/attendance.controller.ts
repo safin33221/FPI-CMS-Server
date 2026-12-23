@@ -174,7 +174,10 @@ const getConfig = catchAsync(
 const updateConfig = catchAsync(
     async (req: Request, res: Response, _next: NextFunction) => {
         const parsed = updateConfigSchema.parse(req.body);
-        const result = await attendanceService.updateConfig(parsed);
+        const result = await attendanceService.updateConfig(parsed, {
+            id: req.user.id,
+            role: req.user.role,
+        });
         sendResponse(res, {
             status: httpCode.OK,
             success: true,

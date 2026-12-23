@@ -18,7 +18,8 @@ const createDepartment = catchAsync(
     ) => {
         const result =
             await departmentService.createDepartment(
-                req.body
+                req.body,
+                { id: req.user.id, role: req.user.role }
             );
 
         sendResponse(res, {
@@ -80,7 +81,8 @@ const updateDepartment = catchAsync(
         const result =
             await departmentService.updateDepartment(
                 req.params.id as string,
-                req.body
+                req.body,
+                { id: req.user.id, role: req.user.role }
             );
 
         sendResponse(res, {
@@ -101,7 +103,8 @@ const deleteDepartment = catchAsync(
     ) => {
         const result =
             await departmentService.deleteDepartment(
-                req.params.id as string
+                req.params.id as string,
+                { id: req.user.id, role: req.user.role }
             );
 
         sendResponse(res, {

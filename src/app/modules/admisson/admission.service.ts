@@ -4,10 +4,12 @@ import {
     Role,
     Shift,
     StudentStatus,
+    SystemAuditAction,
 } from "@prisma/client";
 
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
+import { recordAuditLog } from "../../utils/auditLog.js";
 import httpCode from "../../utils/httpStatus.js";
 import { generateLoginCredentials } from "../../utils/generateTempCredential.js";
 
@@ -23,7 +25,8 @@ interface ConfirmAdmissionPayload {
 const confirmAdmission = async (
     studentId: string,
     confirmedById: string,
-    payload: ConfirmAdmissionPayload
+    payload: ConfirmAdmissionPayload,
+    actorRole = "REGISTRAR"
 ) => {
     if (!payload.remarks && !payload.feeVerified && !payload.documentVerified) {
         throw new AppError(httpCode.NOT_FOUND, "missing ")
@@ -146,6 +149,24 @@ const confirmAdmission = async (
             });
 
             //-----------------------------------
+
+            await recordAuditLog(
+                {
+                    actorId: confirmedById,
+                    actorRole,
+                    action: SystemAuditAction.ADMISSION_CONFIRMED,
+                    entityType: "Student",
+                    entityId: student.id,
+                    summary: `Confirmed admission for ${student.name}`,
+                    metadata: {
+                        studentId: student.id,
+                        shift: payload.shift ?? student.shift,
+                        isTransferredIn: payload.isTransferredIn ?? student.isTransferredIn,
+                        joinedSemester: payload.joinedSemester ?? student.joinedSemester,
+                    },
+                },
+                tx
+            );
 
             return {
                 loginId,

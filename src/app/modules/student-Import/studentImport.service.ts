@@ -1,6 +1,8 @@
+import { SystemAuditAction } from "@prisma/client";
 import xlsx from "xlsx";
 import path from "path";
 import fs from "fs";
+import { recordAuditLog } from "../../utils/auditLog.js";
 import { mapExcelRow } from "./studentImport.utils.js";
 import { validateStudentRow } from "./studentImport.validation.js";
 import { REQUIRED_HEADERS } from "./studentImport.constants.js";
@@ -237,7 +239,10 @@ const getPreview = async (fileId: string) => {
     return previewImport(fileId);
 };
 
-const commitImport = async (fileId: string) => {
+const commitImport = async (
+    fileId: string,
+    actor?: { id: string; role: string }
+) => {
     // 💡 Vercel Support: Vercel-এ /tmp/uploads এবং Local-এ uploads ফোল্ডার চেক করবে
     const uploadRoot = process.env.VERCEL
         ? "/tmp/uploads"
@@ -376,6 +381,19 @@ const commitImport = async (fileId: string) => {
     } catch (error) {
         console.error("Failed to delete temp file:", error);
     }
+
+    await recordAuditLog({
+        actorId: actor?.id ?? null,
+        actorRole: actor?.role ?? "REGISTRAR",
+        action: SystemAuditAction.STUDENT_BULK_IMPORTED,
+        entityType: "Student",
+        summary: `Bulk imported ${importedCount} student(s) (total rows: ${rows.length})`,
+        metadata: {
+            imported: importedCount,
+            skipped: rows.length - importedCount,
+            total: rows.length,
+        },
+    });
 
     return {
         imported: importedCount,

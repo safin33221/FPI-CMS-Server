@@ -21,6 +21,7 @@ router.get(
     authorize(
         Role.ADMIN,
         Role.PRINCIPAL,
+        Role.VICE_PRINCIPAL,
         Role.REGISTRAR,
         Role.DEPARTMENT_HEAD,
         Role.TEACHER,
@@ -35,6 +36,7 @@ router.get(
     authorize(
         Role.ADMIN,
         Role.PRINCIPAL,
+        Role.VICE_PRINCIPAL,
         Role.REGISTRAR,
         Role.DEPARTMENT_HEAD,
         Role.TEACHER
@@ -48,6 +50,7 @@ router.get(
     authorize(
         Role.ADMIN,
         Role.PRINCIPAL,
+        Role.VICE_PRINCIPAL,
         Role.REGISTRAR,
         Role.DEPARTMENT_HEAD,
         Role.TEACHER

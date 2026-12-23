@@ -6,9 +6,11 @@ import {
     Role,
     Shift,
     StudentStatus,
+    SystemAuditAction,
 } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
+import { recordAuditLog } from "../../utils/auditLog.js";
 import httpCode from "../../utils/httpStatus.js";
 import {
     INACTIVE_STUDENT_STATUSES,
@@ -482,6 +484,18 @@ const updateSessionStatus = async (
         },
     });
 
+    if (status === AttendanceSessionStatus.CANCELLED) {
+        await recordAuditLog({
+            actorId: userId,
+            actorRole: Role.TEACHER,
+            action: SystemAuditAction.ATTENDANCE_SESSION_CANCELLED,
+            entityType: "AttendanceSession",
+            entityId: sessionId,
+            summary: `Cancelled attendance session (${updated.date})`,
+            metadata: { date: updated.date, shift: updated.shift },
+        });
+    }
+
     return {
         id: updated.id,
         status: updated.status,
@@ -563,6 +577,21 @@ const manualOverride = async (
             remarks: payload.remarks ?? null,
             sessionId: session.id,
             markedVia: AttendanceMethod.MANUAL,
+        },
+    });
+
+    await recordAuditLog({
+        actorId: userId,
+        actorRole: Role.TEACHER,
+        action: SystemAuditAction.ATTENDANCE_MANUAL_OVERRIDE,
+        entityType: "AttendanceRecord",
+        entityId: record.id,
+        summary: `Manual attendance override (${payload.status}) for student ${payload.studentId}`,
+        metadata: {
+            sessionId,
+            studentId: payload.studentId,
+            status: payload.status,
+            remarks: payload.remarks ?? null,
         },
     });
 
@@ -1426,20 +1455,32 @@ const resetStudentDevice = async (
         }),
     ]);
 
+    await recordAuditLog({
+        actorId: actorUserId ?? null,
+        actorRole: actorRole ?? Role.ADMIN,
+        action: SystemAuditAction.DEVICE_RESET,
+        entityType: "Student",
+        entityId: student.id,
+        summary: `Reset bound attendance device for ${student.name}`,
+    });
+
     return { studentId: student.id, name: student.name };
 };
 
 const getConfig = async () => getOrCreateConfig();
 
-const updateConfig = async (payload: {
-    campusLatitude?: number | undefined;
-    campusLongitude?: number | undefined;
-    geofenceRadiusMeters?: number | undefined;
-    geofenceEnabled?: boolean | undefined;
-    strictDeviceBinding?: boolean | undefined;
-    qrRotationSeconds?: number | undefined;
-    graceWindowSeconds?: number | undefined;
-}) => {
+const updateConfig = async (
+    payload: {
+        campusLatitude?: number | undefined;
+        campusLongitude?: number | undefined;
+        geofenceRadiusMeters?: number | undefined;
+        geofenceEnabled?: boolean | undefined;
+        strictDeviceBinding?: boolean | undefined;
+        qrRotationSeconds?: number | undefined;
+        graceWindowSeconds?: number | undefined;
+    },
+    actor?: { id: string; role: string }
+) => {
     const cleanData: Record<string, number | boolean> = {};
     if (payload.campusLatitude !== undefined) cleanData.campusLatitude = payload.campusLatitude;
     if (payload.campusLongitude !== undefined) cleanData.campusLongitude = payload.campusLongitude;
@@ -1449,7 +1490,7 @@ const updateConfig = async (payload: {
     if (payload.qrRotationSeconds !== undefined) cleanData.qrRotationSeconds = payload.qrRotationSeconds;
     if (payload.graceWindowSeconds !== undefined) cleanData.graceWindowSeconds = payload.graceWindowSeconds;
 
-    return prisma.attendanceConfig.upsert({
+    const updated = await prisma.attendanceConfig.upsert({
         where: { id: "default" },
         update: cleanData,
         create: {
@@ -1457,6 +1498,18 @@ const updateConfig = async (payload: {
             ...cleanData,
         },
     });
+
+    await recordAuditLog({
+        actorId: actor?.id ?? null,
+        actorRole: actor?.role ?? Role.ADMIN,
+        action: SystemAuditAction.ATTENDANCE_CONFIG_UPDATED,
+        entityType: "AttendanceConfig",
+        entityId: "default",
+        summary: "Updated campus attendance & geofence configuration",
+        metadata: cleanData,
+    });
+
+    return updated;
 };
 
 export const attendanceService = {

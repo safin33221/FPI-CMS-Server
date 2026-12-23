@@ -1,7 +1,8 @@
-import { Prisma, Role, Shift, StudentStatus } from "@prisma/client";
+import { Prisma, Role, Shift, StudentStatus, SystemAuditAction } from "@prisma/client";
 
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
+import { recordAuditLog } from "../../utils/auditLog.js";
 import httpCode from "../../utils/httpStatus.js";
 import type {
   BulkBoardRollInput,
@@ -341,7 +342,8 @@ const createStudent = async (payload: CreateStudentInput) => {
 const updateStudent = async (
   id: string,
   payload: UpdateStudentInput,
-  requesterRole: Role
+  requesterRole: Role,
+  actorId?: string
 ) => {
   const existing = await prisma.student.findUnique({ where: { id } });
   if (!existing) {
@@ -376,7 +378,7 @@ const updateStudent = async (
   if (dob !== undefined) updateData.dob = dob ? new Date(dob) : null;
   if (transferDate !== undefined) updateData.transferDate = transferDate ? new Date(transferDate) : null;
 
-  return prisma.student.update({
+  const updated = await prisma.student.update({
     where: { id },
     data: updateData,
     include: {
@@ -384,15 +386,54 @@ const updateStudent = async (
       semester: { select: { id: true, name: true, number: true } },
     },
   });
+
+  if (payload.shift !== undefined && payload.shift !== existing.shift) {
+    await recordAuditLog({
+      actorId: actorId ?? null,
+      actorRole: requesterRole,
+      action: SystemAuditAction.STUDENT_SHIFT_OVERRIDDEN,
+      entityType: "Student",
+      entityId: id,
+      summary: `Admin overrode shift for ${existing.name} from ${existing.shift} to ${payload.shift}`,
+      metadata: {
+        before: { shift: existing.shift },
+        after: { shift: payload.shift },
+      },
+    });
+  }
+
+  if (
+    payload.status === StudentStatus.DROPPED_OUT &&
+    existing.status !== StudentStatus.DROPPED_OUT
+  ) {
+    await recordAuditLog({
+      actorId: actorId ?? null,
+      actorRole: requesterRole,
+      action: SystemAuditAction.STUDENT_DROPPED_OUT,
+      entityType: "Student",
+      entityId: id,
+      summary: `Marked student ${existing.name} as DROPPED_OUT`,
+      metadata: {
+        before: { status: existing.status },
+        after: { status: StudentStatus.DROPPED_OUT },
+      },
+    });
+  }
+
+  return updated;
 };
 
-const transferOutStudent = async (id: string, payload: TransferOutInput) => {
+const transferOutStudent = async (
+  id: string,
+  payload: TransferOutInput,
+  actor?: { id: string; role: string }
+) => {
   const existing = await prisma.student.findUnique({ where: { id } });
   if (!existing) {
     throw new AppError(httpCode.NOT_FOUND, "Student not found");
   }
 
-  return prisma.student.update({
+  const updated = await prisma.student.update({
     where: { id },
     data: {
       status: StudentStatus.TRANSFERRED_OUT,
@@ -404,9 +445,31 @@ const transferOutStudent = async (id: string, payload: TransferOutInput) => {
       semester: { select: { id: true, name: true, number: true } },
     },
   });
+
+  await recordAuditLog({
+    actorId: actor?.id ?? null,
+    actorRole: actor?.role ?? "REGISTRAR",
+    action: SystemAuditAction.STUDENT_TRANSFERRED_OUT,
+    entityType: "Student",
+    entityId: id,
+    summary: `Transferred out ${existing.name} (TC: ${payload.tcNumber})`,
+    metadata: {
+      before: { status: existing.status },
+      after: {
+        status: StudentStatus.TRANSFERRED_OUT,
+        tcNumber: payload.tcNumber,
+        transferDate: updated.transferDate,
+      },
+    },
+  });
+
+  return updated;
 };
 
-const bulkUpdateBoardRolls = async (payload: BulkBoardRollInput) => {
+const bulkUpdateBoardRolls = async (
+  payload: BulkBoardRollInput,
+  actor?: { id: string; role: string }
+) => {
   const updated = await prisma.$transaction(async (tx) => {
     const results = [];
     for (const item of payload.updates) {
@@ -446,6 +509,15 @@ const bulkUpdateBoardRolls = async (payload: BulkBoardRollInput) => {
       results.push(student);
     }
     return results;
+  });
+
+  await recordAuditLog({
+    actorId: actor?.id ?? null,
+    actorRole: actor?.role ?? "REGISTRAR",
+    action: SystemAuditAction.BOARD_ROLL_UPDATED,
+    entityType: "Student",
+    summary: `Bulk updated BTEB roll & registration numbers for ${updated.length} student(s)`,
+    metadata: { updatedCount: updated.length },
   });
 
   return {

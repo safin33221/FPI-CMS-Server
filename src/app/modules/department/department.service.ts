@@ -1,12 +1,17 @@
+import { Role, SystemAuditAction } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
+import { recordAuditLog } from "../../utils/auditLog.js";
 import httpCode from "../../utils/httpStatus.js";
 
-const createDepartment = async (payload: {
-    name: string;
-    code: string;
-    headId?: string;
-}) => {
+const createDepartment = async (
+    payload: {
+        name: string;
+        code: string;
+        headId?: string;
+    },
+    actor?: { id: string; role: string }
+) => {
 
     const existingDepartment =
         await prisma.department.findFirst({
@@ -77,6 +82,16 @@ const createDepartment = async (payload: {
             },
         });
 
+    await recordAuditLog({
+        actorId: actor?.id ?? null,
+        actorRole: actor?.role ?? Role.ADMIN,
+        action: SystemAuditAction.DEPARTMENT_CHANGED,
+        entityType: "Department",
+        entityId: department.id,
+        summary: `Created department ${department.name} (${department.code})`,
+        metadata: payload,
+    });
+
     return department;
 };
 
@@ -145,7 +160,8 @@ const updateDepartment = async (
         name?: string;
         code?: string;
         headId?: string;
-    }
+    },
+    actor?: { id: string; role: string }
 ) => {
 
     const department =
@@ -193,11 +209,22 @@ const updateDepartment = async (
             },
         });
 
+    await recordAuditLog({
+        actorId: actor?.id ?? null,
+        actorRole: actor?.role ?? Role.ADMIN,
+        action: SystemAuditAction.DEPARTMENT_CHANGED,
+        entityType: "Department",
+        entityId: updatedDepartment.id,
+        summary: `Updated department ${updatedDepartment.name} (${updatedDepartment.code})`,
+        metadata: payload,
+    });
+
     return updatedDepartment;
 };
 
 const deleteDepartment = async (
-    departmentId: string
+    departmentId: string,
+    actor?: { id: string; role: string }
 ) => {
 
     const department =
@@ -236,6 +263,15 @@ const deleteDepartment = async (
         where: {
             id: departmentId,
         },
+    });
+
+    await recordAuditLog({
+        actorId: actor?.id ?? null,
+        actorRole: actor?.role ?? Role.ADMIN,
+        action: SystemAuditAction.DEPARTMENT_CHANGED,
+        entityType: "Department",
+        entityId: departmentId,
+        summary: `Deleted department ${department.name} (${department.code})`,
     });
 
     return null;

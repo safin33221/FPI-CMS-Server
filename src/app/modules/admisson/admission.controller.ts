@@ -11,7 +11,8 @@ const confirmAdmission = catchAsync(
             await AdmissionServices.confirmAdmission(
                 studentId as string,
                 req.user.id as string,
-                req.body
+                req.body,
+                req.user.role as string
             );
 
         sendResponse(res, {

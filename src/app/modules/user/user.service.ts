@@ -1,6 +1,7 @@
-import { Gender, Prisma, Role } from "@prisma/client";
+import { Gender, Prisma, Role, SystemAuditAction } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
+import { recordAuditLog } from "../../utils/auditLog.js";
 import httpCode from "../../utils/httpStatus.js";
 
 const SAFE_USER_SELECT = {
@@ -191,7 +192,8 @@ const updateProfile = async (
 const updateUserStatus = async (
     userId: string,
     payload: { isActive?: boolean },
-    actorUserId: string
+    actorUserId: string,
+    actorRole = "ADMIN"
 ) => {
     if (typeof payload?.isActive !== "boolean") {
         throw new AppError(httpCode.BAD_REQUEST, "isActive boolean is required");
@@ -203,17 +205,41 @@ const updateUserStatus = async (
         );
     }
 
-    return prisma.user.update({
+    const before = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, name: true, isActive: true },
+    });
+    if (!before) {
+        throw new AppError(httpCode.NOT_FOUND, "User not found");
+    }
+
+    const updated = await prisma.user.update({
         where: { id: userId },
         data: { isActive: payload.isActive },
         select: SAFE_USER_SELECT,
     });
+
+    await recordAuditLog({
+        actorId: actorUserId,
+        actorRole,
+        action: SystemAuditAction.USER_STATUS_CHANGED,
+        entityType: "User",
+        entityId: userId,
+        summary: `${updated.isActive ? "Activated" : "Deactivated"} user ${updated.name}`,
+        metadata: {
+            before: { isActive: before.isActive },
+            after: { isActive: updated.isActive },
+        },
+    });
+
+    return updated;
 };
 
 const updateUserRole = async (
     userId: string,
     payload: { role?: Role },
-    actorUserId: string
+    actorUserId: string,
+    actorRole = "ADMIN"
 ) => {
     if (!payload?.role || !Object.values(Role).includes(payload.role)) {
         throw new AppError(httpCode.BAD_REQUEST, "Valid role is required");
@@ -225,11 +251,34 @@ const updateUserRole = async (
         );
     }
 
-    return prisma.user.update({
+    const before = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, name: true, role: true },
+    });
+    if (!before) {
+        throw new AppError(httpCode.NOT_FOUND, "User not found");
+    }
+
+    const updated = await prisma.user.update({
         where: { id: userId },
         data: { role: payload.role },
         select: SAFE_USER_SELECT,
     });
+
+    await recordAuditLog({
+        actorId: actorUserId,
+        actorRole,
+        action: SystemAuditAction.ROLE_CHANGED,
+        entityType: "User",
+        entityId: userId,
+        summary: `Changed role of ${updated.name} from ${before.role} to ${updated.role}`,
+        metadata: {
+            before: { role: before.role },
+            after: { role: updated.role },
+        },
+    });
+
+    return updated;
 };
 
 const uploadAvatar = async (
@@ -247,7 +296,11 @@ const uploadAvatar = async (
     });
 };
 
-const deleteUser = async (userId: string, actorUserId: string) => {
+const deleteUser = async (
+    userId: string,
+    actorUserId: string,
+    actorRole = "ADMIN"
+) => {
     if (userId === actorUserId) {
         throw new AppError(
             httpCode.FORBIDDEN,
@@ -257,16 +310,28 @@ const deleteUser = async (userId: string, actorUserId: string) => {
 
     const existing = await prisma.user.findUnique({
         where: { id: userId },
-        select: { id: true },
+        select: { id: true, name: true, email: true, role: true },
     });
     if (!existing) {
         throw new AppError(httpCode.NOT_FOUND, "User not found");
     }
 
-    return prisma.user.delete({
+    const deleted = await prisma.user.delete({
         where: { id: userId },
         select: SAFE_USER_SELECT,
     });
+
+    await recordAuditLog({
+        actorId: actorUserId,
+        actorRole,
+        action: SystemAuditAction.USER_DELETED,
+        entityType: "User",
+        entityId: userId,
+        summary: `Deleted user ${existing.name} (${existing.role})`,
+        metadata: { before: existing },
+    });
+
+    return deleted;
 };
 
 export const userService = {

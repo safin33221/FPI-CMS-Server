@@ -101,7 +101,8 @@ const updateStudent = catchAsync(async (req: Request, res: Response) => {
   const result = await StudentService.updateStudent(
     req.params.id as string,
     payload,
-    req.user.role as Role
+    req.user.role as Role,
+    req.user.id
   );
 
   sendResponse(res, {
@@ -116,7 +117,8 @@ const transferOutStudent = catchAsync(async (req: Request, res: Response) => {
   const payload = transferOutSchema.parse(req.body);
   const result = await StudentService.transferOutStudent(
     req.params.id as string,
-    payload
+    payload,
+    { id: req.user.id, role: req.user.role }
   );
 
   sendResponse(res, {
@@ -129,7 +131,10 @@ const transferOutStudent = catchAsync(async (req: Request, res: Response) => {
 
 const bulkUpdateBoardRolls = catchAsync(async (req: Request, res: Response) => {
   const payload = bulkBoardRollSchema.parse(req.body);
-  const result = await StudentService.bulkUpdateBoardRolls(payload);
+  const result = await StudentService.bulkUpdateBoardRolls(payload, {
+    id: req.user.id,
+    role: req.user.role,
+  });
 
   sendResponse(res, {
     status: httpCode.OK,

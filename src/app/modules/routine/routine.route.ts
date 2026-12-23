@@ -12,6 +12,7 @@ router.get(
     authorize(
         Role.ADMIN,
         Role.PRINCIPAL,
+        Role.VICE_PRINCIPAL,
         Role.DEPARTMENT_HEAD,
         Role.TEACHER,
         Role.STUDENT

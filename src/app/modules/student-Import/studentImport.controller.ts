@@ -98,7 +98,8 @@ const commitImport = catchAsync(
 
         const result =
             await studentImportService.commitImport(
-                fileId as string
+                fileId as string,
+                { id: req.user.id, role: req.user.role }
             );
 
 
