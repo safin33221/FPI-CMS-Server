@@ -111,6 +111,7 @@ const registerStudent = async (data: {
 const login = async (data: {
     identifier: string;
     password: string;
+    deviceHash?: string;
 }) => {
     const identifier = data.identifier.trim();
 
@@ -150,6 +151,7 @@ const login = async (data: {
                 select: {
                     id: true,
                     roll: true,
+                    boundDeviceHash: true,
                 },
             },
         },
@@ -181,6 +183,49 @@ const login = async (data: {
             httpCode.UNAUTHORIZED,
             "Invalid credentials"
         );
+    }
+
+    //----------------------------------------
+    // Strict Account-to-Device Lock (Students)
+    //----------------------------------------
+    if (user.role === "STUDENT" && user.student && data.deviceHash) {
+        const config = await prisma.attendanceConfig.findUnique({
+            where: { id: "default" },
+            select: { strictDeviceBinding: true },
+        });
+        const strict = config?.strictDeviceBinding ?? true;
+
+        if (
+            strict &&
+            user.student.boundDeviceHash &&
+            user.student.boundDeviceHash !== data.deviceHash
+        ) {
+            await prisma.attendanceAuditLog
+                .create({
+                    data: {
+                        studentId: user.student.id,
+                        userId: user.id,
+                        deviceHash: data.deviceHash,
+                        reason: "DEVICE_MISMATCH",
+                    },
+                })
+                .catch(() => {});
+
+            throw new AppError(
+                httpCode.FORBIDDEN,
+                "This student account is locked to another device. Ask your teacher or admin to reset your device."
+            );
+        }
+
+        if (!user.student.boundDeviceHash) {
+            await prisma.student.update({
+                where: { id: user.student.id },
+                data: {
+                    boundDeviceHash: data.deviceHash,
+                    deviceBoundAt: new Date(),
+                },
+            });
+        }
     }
 
     //----------------------------------------

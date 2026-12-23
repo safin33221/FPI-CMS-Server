@@ -8,6 +8,9 @@ export const startSessionSchema = z.object({
         .regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD")
         .optional(),
     shift: z.string().trim().max(40).optional(),
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
+    accuracy: z.number().min(0).max(10000).optional(),
 });
 
 export const updateSessionStatusSchema = z.object({
@@ -39,12 +42,25 @@ export const verifyScanSchema = z.object({
     longitude: z.number().min(-180).max(180).optional(),
 });
 
+export const submitWirelessSchema = z.object({
+    sessionId: z.string().uuid("Invalid sessionId"),
+    code: z.string().trim().regex(/^\d{4}$/, "Code must be 4 digits"),
+    deviceHash: z
+        .string()
+        .trim()
+        .min(16, "Invalid device fingerprint")
+        .max(128),
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
+    accuracy: z.number().min(0).max(10000).optional(),
+});
+
 export const updateConfigSchema = z.object({
     campusLatitude: z.number().min(-90).max(90).optional(),
     campusLongitude: z.number().min(-180).max(180).optional(),
-    geofenceRadiusMeters: z.number().int().min(50).max(2000).optional(),
+    geofenceRadiusMeters: z.number().int().min(50).max(200).optional(),
     geofenceEnabled: z.boolean().optional(),
     strictDeviceBinding: z.boolean().optional(),
-    qrRotationSeconds: z.number().int().min(5).max(15).optional(),
-    graceWindowSeconds: z.number().int().min(1).max(5).optional(),
+    qrRotationSeconds: z.number().int().min(10).max(30).optional(),
+    graceWindowSeconds: z.number().int().min(2).max(8).optional(),
 });

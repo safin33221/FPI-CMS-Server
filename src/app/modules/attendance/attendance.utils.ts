@@ -102,6 +102,76 @@ export const verifyQrToken = (
     };
 };
 
+export const generateLive4DigitCode = (
+    sessionId: string,
+    bucket: number,
+    secret: string
+): string => {
+    const message = `code:${sessionId}:${bucket}`;
+    const digest = crypto
+        .createHmac("sha256", secret)
+        .update(message)
+        .digest();
+    const numeric = digest.readUInt32BE(0) % 10000;
+    return String(numeric).padStart(4, "0");
+};
+
+export const verifyLive4DigitCode = (
+    sessionId: string,
+    submittedCode: string,
+    secret: string,
+    rotationSeconds: number,
+    graceSeconds: number,
+    nowUtcMs: number = Date.now()
+): TokenVerifyResult => {
+    const normalized = submittedCode.trim();
+    if (!/^\d{4}$/.test(normalized)) {
+        return { valid: false, reason: "INVALID_FORMAT" };
+    }
+
+    const stepMs = Math.max(1, rotationSeconds) * 1000;
+    const currentBucket = Math.floor(nowUtcMs / stepMs);
+    const elapsedInCurrentBucketMs = nowUtcMs - currentBucket * stepMs;
+    const graceMs = Math.max(0, graceSeconds) * 1000;
+
+    const currentExpected = generateLive4DigitCode(sessionId, currentBucket, secret);
+    const actualBuf = Buffer.from(normalized, "utf8");
+    const currentBuf = Buffer.from(currentExpected, "utf8");
+
+    if (crypto.timingSafeEqual(actualBuf, currentBuf)) {
+        return {
+            valid: true,
+            bucket: currentBucket,
+            isGraceWindow: false,
+            elapsedGraceMs: 0,
+        };
+    }
+
+    // Strict grace window ONLY for the immediately preceding bucket
+    if (elapsedInCurrentBucketMs <= graceMs) {
+        const prevExpected = generateLive4DigitCode(
+            sessionId,
+            currentBucket - 1,
+            secret
+        );
+        const prevBuf = Buffer.from(prevExpected, "utf8");
+        if (crypto.timingSafeEqual(actualBuf, prevBuf)) {
+            return {
+                valid: true,
+                bucket: currentBucket - 1,
+                isGraceWindow: true,
+                elapsedGraceMs: elapsedInCurrentBucketMs,
+            };
+        }
+    }
+
+    return {
+        valid: false,
+        reason: "EXPIRED_TOKEN",
+        bucketDelta: 1,
+    };
+};
+
 export const haversineDistanceMeters = (
     lat1: number,
     lon1: number,

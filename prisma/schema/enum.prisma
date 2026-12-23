@@ -63,6 +63,7 @@ enum AttendanceSessionStatus {
 enum AttendanceMethod {
   MANUAL
   QR
+  WIRELESS_CODE
 }
 
 enum AttendanceAuditReason {
@@ -74,4 +75,7 @@ enum AttendanceAuditReason {
   NOT_ENROLLED
   SESSION_INACTIVE
   DUPLICATE_SCAN
+  LOW_GPS_ACCURACY
+  SUSPICIOUS_IP
+  DEVICE_RESET
 }

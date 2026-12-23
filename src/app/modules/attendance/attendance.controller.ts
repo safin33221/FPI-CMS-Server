@@ -6,6 +6,7 @@ import { attendanceService } from "./attendance.service.js";
 import {
     manualOverrideSchema,
     startSessionSchema,
+    submitWirelessSchema,
     updateConfigSchema,
     updateSessionStatusSchema,
     verifyScanSchema,
@@ -107,10 +108,45 @@ const verifyScan = catchAsync(
     }
 );
 
+const getStudentActiveSessions = catchAsync(
+    async (req: Request, res: Response, _next: NextFunction) => {
+        const result = await attendanceService.getStudentActiveSessions(
+            req.user.id
+        );
+        sendResponse(res, {
+            status: httpCode.OK,
+            success: true,
+            message: "Active attendance sessions retrieved",
+            data: result,
+        });
+    }
+);
+
+const submitWirelessAttendance = catchAsync(
+    async (req: Request, res: Response, _next: NextFunction) => {
+        const parsed = submitWirelessSchema.parse(req.body);
+        const ip =
+            (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
+            req.ip;
+        const result = await attendanceService.submitWirelessAttendance(
+            req.user.id,
+            parsed,
+            ip
+        );
+        sendResponse(res, {
+            status: httpCode.OK,
+            success: true,
+            message: result.message,
+            data: result,
+        });
+    }
+);
+
 const resetStudentDevice = catchAsync(
     async (req: Request, res: Response, _next: NextFunction) => {
         const result = await attendanceService.resetStudentDevice(
-            req.params.studentId as string
+            req.params.studentId as string,
+            req.user.id
         );
         sendResponse(res, {
             status: httpCode.OK,
@@ -153,6 +189,8 @@ export const attendanceController = {
     updateSessionStatus,
     manualOverride,
     verifyScan,
+    getStudentActiveSessions,
+    submitWirelessAttendance,
     resetStudentDevice,
     getConfig,
     updateConfig,

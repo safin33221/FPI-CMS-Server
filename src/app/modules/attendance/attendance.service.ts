@@ -9,12 +9,14 @@ import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import httpCode from "../../utils/httpStatus.js";
 import {
+    generateLive4DigitCode,
     generateSessionSecret,
     getDhakaDateString,
     getTimeBucket,
     haversineDistanceMeters,
     parseQrToken,
     signQrToken,
+    verifyLive4DigitCode,
     verifyQrToken,
 } from "./attendance.utils.js";
 
@@ -80,8 +82,10 @@ const buildTokenPayload = (
     const bucket = getTimeBucket(serverUtcMs, rotationSeconds);
     const expiresAtMs = (bucket + 1) * stepMs;
     const token = signQrToken(sessionId, bucket, secret);
+    const code = generateLive4DigitCode(sessionId, bucket, secret);
 
     return {
+        code,
         token,
         bucket,
         serverUtcMs,
@@ -97,6 +101,9 @@ const startOrResumeSession = async (
         subjectAssignmentId: string;
         date?: string | undefined;
         shift?: string | undefined;
+        latitude?: number | undefined;
+        longitude?: number | undefined;
+        accuracy?: number | undefined;
     }
 ) => {
     const teacher = await resolveTeacher(userId);
@@ -125,13 +132,28 @@ const startOrResumeSession = async (
         orderBy: { createdAt: "desc" },
     });
 
+    const gpsUpdate =
+        typeof payload.latitude === "number" && typeof payload.longitude === "number"
+            ? {
+                  teacherLatitude: payload.latitude,
+                  teacherLongitude: payload.longitude,
+                  teacherGpsAccuracy: payload.accuracy ?? null,
+              }
+            : {};
+
     if (session && session.status === AttendanceSessionStatus.PAUSED) {
         session = await prisma.attendanceSession.update({
             where: { id: session.id },
             data: {
                 status: AttendanceSessionStatus.ACTIVE,
                 pausedAt: null,
+                ...gpsUpdate,
             },
+        });
+    } else if (session && Object.keys(gpsUpdate).length > 0) {
+        session = await prisma.attendanceSession.update({
+            where: { id: session.id },
+            data: gpsUpdate,
         });
     } else if (!session) {
         session = await prisma.attendanceSession.create({
@@ -146,6 +168,9 @@ const startOrResumeSession = async (
                 rotationSeconds: config.qrRotationSeconds,
                 graceSeconds: config.graceWindowSeconds,
                 geofenceRequired: config.geofenceEnabled,
+                teacherLatitude: payload.latitude ?? null,
+                teacherLongitude: payload.longitude ?? null,
+                teacherGpsAccuracy: payload.accuracy ?? null,
             },
         });
     }
@@ -166,6 +191,8 @@ const startOrResumeSession = async (
             rotationSeconds: session.rotationSeconds,
             graceSeconds: session.graceSeconds,
             geofenceRequired: session.geofenceRequired,
+            teacherGpsActive:
+                session.teacherLatitude !== null && session.teacherLongitude !== null,
             startedAt: session.startedAt,
             subject: subjectAssignment.subject,
             department: subjectAssignment.department,
@@ -266,15 +293,24 @@ const getSessionLiveFeed = async (userId: string, sessionId: string) => {
             markedVia: rec?.markedVia ?? null,
             scannedAt: rec?.scannedAt ?? null,
             hasBoundDevice: Boolean(s.boundDeviceHash),
+            isFlagged: rec?.isFlagged ?? false,
+            flagReason: rec?.flagReason ?? null,
+            gpsAccuracy: rec?.gpsAccuracy ?? null,
         };
     });
 
     const presentCount = roster.filter((r) => r.status === AttendanceStatus.PRESENT).length;
     const lateCount = roster.filter((r) => r.status === AttendanceStatus.LATE).length;
     const absentCount = roster.filter((r) => r.status === AttendanceStatus.ABSENT).length;
+    const flaggedCount = roster.filter((r) => r.isFlagged).length;
 
     const recentScans = roster
-        .filter((r) => r.markedVia === AttendanceMethod.QR && r.scannedAt)
+        .filter(
+            (r) =>
+                (r.markedVia === AttendanceMethod.QR ||
+                    r.markedVia === AttendanceMethod.WIRELESS_CODE) &&
+                r.scannedAt
+        )
         .sort(
             (a, b) =>
                 new Date(b.scannedAt!).getTime() - new Date(a.scannedAt!).getTime()
@@ -288,6 +324,8 @@ const getSessionLiveFeed = async (userId: string, sessionId: string) => {
             date: session.date,
             startedAt: session.startedAt,
             endedAt: session.endedAt,
+            teacherGpsActive:
+                session.teacherLatitude !== null && session.teacherLongitude !== null,
             subject: session.subjectAssignment.subject,
             department: session.subjectAssignment.department,
             semester: session.subjectAssignment.semester,
@@ -299,6 +337,7 @@ const getSessionLiveFeed = async (userId: string, sessionId: string) => {
             absentCount,
             unmarkedCount: students.length - (presentCount + lateCount + absentCount),
             auditWarningsCount: auditCount,
+            flaggedCount,
         },
         recentScans,
         roster,
@@ -744,7 +783,416 @@ const verifyScan = async (
     };
 };
 
-const resetStudentDevice = async (studentId: string) => {
+const getStudentActiveSessions = async (userId: string) => {
+    const student = await prisma.student.findUnique({
+        where: { userId },
+        select: {
+            id: true,
+            departmentId: true,
+            semesterId: true,
+        },
+    });
+
+    if (!student) {
+        throw new AppError(httpCode.NOT_FOUND, "Student profile not found");
+    }
+
+    const today = getDhakaDateString();
+    const sessions = await prisma.attendanceSession.findMany({
+        where: {
+            status: AttendanceSessionStatus.ACTIVE,
+            date: today,
+            subjectAssignment: {
+                departmentId: student.departmentId,
+                semesterId: student.semesterId,
+            },
+        },
+        include: {
+            subjectAssignment: {
+                include: {
+                    subject: { select: { id: true, code: true, name: true } },
+                },
+            },
+            teacher: {
+                include: {
+                    user: { select: { name: true } },
+                },
+            },
+        },
+        orderBy: { startedAt: "desc" },
+    });
+
+    if (sessions.length === 0) return [];
+
+    const existingRecords = await prisma.attendanceRecord.findMany({
+        where: {
+            studentId: student.id,
+            date: today,
+            subjectAssignmentId: {
+                in: sessions.map((s) => s.subjectAssignmentId),
+            },
+        },
+        select: {
+            subjectAssignmentId: true,
+            status: true,
+            scannedAt: true,
+            updatedAt: true,
+        },
+    });
+
+    const recordMap = new Map(
+        existingRecords.map((r) => [r.subjectAssignmentId, r])
+    );
+
+    return sessions.map((s) => {
+        const rec = recordMap.get(s.subjectAssignmentId);
+        const alreadyMarked =
+            rec?.status === AttendanceStatus.PRESENT ||
+            rec?.status === AttendanceStatus.LATE;
+        return {
+            sessionId: s.id,
+            subjectAssignmentId: s.subjectAssignmentId,
+            subjectName: s.subjectAssignment.subject.name,
+            subjectCode: s.subjectAssignment.subject.code,
+            teacherName: s.teacher.user.name,
+            startedAt: s.startedAt,
+            geofenceRequired: s.geofenceRequired,
+            alreadyMarked,
+            markedStatus: rec?.status ?? null,
+            markedAt: rec ? rec.scannedAt ?? rec.updatedAt : null,
+        };
+    });
+};
+
+const submitWirelessAttendance = async (
+    userId: string,
+    payload: {
+        sessionId: string;
+        code: string;
+        deviceHash: string;
+        latitude?: number | undefined;
+        longitude?: number | undefined;
+        accuracy?: number | undefined;
+    },
+    ipAddress?: string | undefined
+) => {
+    const student = await prisma.student.findUnique({
+        where: { userId },
+        select: {
+            id: true,
+            name: true,
+            roll: true,
+            status: true,
+            departmentId: true,
+            semesterId: true,
+            boundDeviceHash: true,
+        },
+    });
+
+    if (!student) {
+        throw new AppError(httpCode.NOT_FOUND, "Student profile not found");
+    }
+
+    if (
+        student.status === StudentStatus.DROPPED ||
+        student.status === StudentStatus.SUSPENDED
+    ) {
+        throw new AppError(httpCode.FORBIDDEN, "Your student account is not active");
+    }
+
+    const session = await prisma.attendanceSession.findUnique({
+        where: { id: payload.sessionId },
+        include: {
+            subjectAssignment: {
+                include: {
+                    subject: { select: { code: true, name: true } },
+                },
+            },
+            teacher: {
+                include: {
+                    user: { select: { name: true } },
+                },
+            },
+        },
+    });
+
+    if (!session) {
+        throw new AppError(httpCode.NOT_FOUND, "Attendance session not found");
+    }
+
+    if (session.status !== AttendanceSessionStatus.ACTIVE) {
+        await logAudit({
+            sessionId: session.id,
+            studentId: student.id,
+            userId,
+            deviceHash: payload.deviceHash,
+            reason: AttendanceAuditReason.SESSION_INACTIVE,
+            metadata: { sessionStatus: session.status },
+            ipAddress,
+        });
+        throw new AppError(
+            httpCode.BAD_REQUEST,
+            session.status === AttendanceSessionStatus.PAUSED
+                ? "Attendance is currently paused by your teacher"
+                : "This attendance session has already ended"
+        );
+    }
+
+    // 1. Verify 4-digit rotating code with strict 3-5s grace window on server UTC
+    const codeCheck = verifyLive4DigitCode(
+        session.id,
+        payload.code,
+        session.sessionSecret,
+        session.rotationSeconds,
+        session.graceSeconds,
+        Date.now()
+    );
+
+    if (!codeCheck.valid) {
+        await logAudit({
+            sessionId: session.id,
+            studentId: student.id,
+            userId,
+            deviceHash: payload.deviceHash,
+            reason: AttendanceAuditReason.EXPIRED_TOKEN,
+            ipAddress,
+        });
+        throw new AppError(
+            httpCode.BAD_REQUEST,
+            "Code just refreshed — enter the new code"
+        );
+    }
+
+    // 2. Enrollment check
+    if (
+        student.departmentId !== session.subjectAssignment.departmentId ||
+        student.semesterId !== session.subjectAssignment.semesterId
+    ) {
+        await logAudit({
+            sessionId: session.id,
+            studentId: student.id,
+            userId,
+            deviceHash: payload.deviceHash,
+            reason: AttendanceAuditReason.NOT_ENROLLED,
+            ipAddress,
+        });
+        throw new AppError(
+            httpCode.FORBIDDEN,
+            "You are not enrolled in this class"
+        );
+    }
+
+    // 3. Idempotency check
+    const existingRecord = await prisma.attendanceRecord.findUnique({
+        where: {
+            studentId_subjectAssignmentId_date: {
+                studentId: student.id,
+                subjectAssignmentId: session.subjectAssignmentId,
+                date: session.date,
+            },
+        },
+    });
+
+    if (
+        existingRecord &&
+        (existingRecord.status === AttendanceStatus.PRESENT ||
+            existingRecord.status === AttendanceStatus.LATE)
+    ) {
+        return {
+            alreadyMarked: true,
+            status: existingRecord.status,
+            subjectName: session.subjectAssignment.subject.name,
+            subjectCode: session.subjectAssignment.subject.code,
+            teacherName: session.teacher.user.name,
+            scannedAt: existingRecord.scannedAt ?? existingRecord.updatedAt,
+            message: "Already marked Present",
+        };
+    }
+
+    // 4. 1 Device = 1 Student per Session
+    const deviceCollision = await prisma.attendanceRecord.findFirst({
+        where: {
+            sessionId: session.id,
+            deviceHash: payload.deviceHash,
+            studentId: { not: student.id },
+        },
+        select: { id: true, studentId: true },
+    });
+
+    if (deviceCollision) {
+        await logAudit({
+            sessionId: session.id,
+            studentId: student.id,
+            userId,
+            deviceHash: payload.deviceHash,
+            reason: AttendanceAuditReason.DEVICE_COLLISION,
+            metadata: { collidingStudentId: deviceCollision.studentId },
+            ipAddress,
+        });
+        throw new AppError(
+            httpCode.FORBIDDEN,
+            "This device was already used by another student in this class"
+        );
+    }
+
+    // 5. 1 Account = 1 Primary Device (no biometrics)
+    const config = await getOrCreateConfig();
+    if (
+        config.strictDeviceBinding &&
+        student.boundDeviceHash &&
+        student.boundDeviceHash !== payload.deviceHash
+    ) {
+        await logAudit({
+            sessionId: session.id,
+            studentId: student.id,
+            userId,
+            deviceHash: payload.deviceHash,
+            reason: AttendanceAuditReason.DEVICE_MISMATCH,
+            ipAddress,
+        });
+        throw new AppError(
+            httpCode.FORBIDDEN,
+            "Account is locked to another device. Ask your teacher or admin to reset your device."
+        );
+    }
+
+    // 6. Teacher-Centered GPS Geofencing
+    if (session.geofenceRequired || config.geofenceEnabled) {
+        if (
+            typeof payload.latitude !== "number" ||
+            typeof payload.longitude !== "number"
+        ) {
+            throw new AppError(
+                httpCode.BAD_REQUEST,
+                "Location permission is required to mark attendance in this class"
+            );
+        }
+
+        const centerLat =
+            session.teacherLatitude !== null
+                ? session.teacherLatitude
+                : config.campusLatitude;
+        const centerLng =
+            session.teacherLongitude !== null
+                ? session.teacherLongitude
+                : config.campusLongitude;
+
+        const distanceMeters = haversineDistanceMeters(
+            payload.latitude,
+            payload.longitude,
+            centerLat,
+            centerLng
+        );
+
+        if (distanceMeters > config.geofenceRadiusMeters) {
+            await logAudit({
+                sessionId: session.id,
+                studentId: student.id,
+                userId,
+                deviceHash: payload.deviceHash,
+                reason: AttendanceAuditReason.OUT_OF_RANGE,
+                metadata: {
+                    distanceMeters,
+                    allowedMeters: config.geofenceRadiusMeters,
+                    accuracy: payload.accuracy ?? null,
+                },
+                ipAddress,
+            });
+            throw new AppError(
+                httpCode.FORBIDDEN,
+                `You appear to be outside the ${config.geofenceRadiusMeters}m classroom range (${distanceMeters}m away)`
+            );
+        }
+    }
+
+    // 7. Soft anomaly flags (never hard-block by IP)
+    const flagReasons: string[] = [];
+    if (typeof payload.accuracy === "number" && payload.accuracy > 150) {
+        flagReasons.push(`Weak GPS accuracy (${Math.round(payload.accuracy)}m)`);
+        await logAudit({
+            sessionId: session.id,
+            studentId: student.id,
+            userId,
+            deviceHash: payload.deviceHash,
+            reason: AttendanceAuditReason.LOW_GPS_ACCURACY,
+            metadata: { accuracy: payload.accuracy },
+            ipAddress,
+        });
+    }
+
+    const now = new Date();
+
+    await prisma.$transaction([
+        prisma.attendanceRecord.upsert({
+            where: {
+                studentId_subjectAssignmentId_date: {
+                    studentId: student.id,
+                    subjectAssignmentId: session.subjectAssignmentId,
+                    date: session.date,
+                },
+            },
+            update: {
+                status: AttendanceStatus.PRESENT,
+                sessionId: session.id,
+                markedVia: AttendanceMethod.WIRELESS_CODE,
+                deviceHash: payload.deviceHash,
+                scannedAt: now,
+                latitude: payload.latitude ?? null,
+                longitude: payload.longitude ?? null,
+                gpsAccuracy: payload.accuracy ?? null,
+                ipAddress: ipAddress ?? null,
+                isFlagged: flagReasons.length > 0,
+                flagReason: flagReasons.length > 0 ? flagReasons.join("; ") : null,
+                teacherId: session.teacherId,
+                academicSessionId: session.academicSessionId,
+            },
+            create: {
+                studentId: student.id,
+                subjectAssignmentId: session.subjectAssignmentId,
+                teacherId: session.teacherId,
+                academicSessionId: session.academicSessionId,
+                date: session.date,
+                status: AttendanceStatus.PRESENT,
+                sessionId: session.id,
+                markedVia: AttendanceMethod.WIRELESS_CODE,
+                deviceHash: payload.deviceHash,
+                scannedAt: now,
+                latitude: payload.latitude ?? null,
+                longitude: payload.longitude ?? null,
+                gpsAccuracy: payload.accuracy ?? null,
+                ipAddress: ipAddress ?? null,
+                isFlagged: flagReasons.length > 0,
+                flagReason: flagReasons.length > 0 ? flagReasons.join("; ") : null,
+            },
+        }),
+        ...(!student.boundDeviceHash
+            ? [
+                  prisma.student.update({
+                      where: { id: student.id },
+                      data: {
+                          boundDeviceHash: payload.deviceHash,
+                          deviceBoundAt: now,
+                      },
+                  }),
+              ]
+            : []),
+    ]);
+
+    return {
+        alreadyMarked: false,
+        status: AttendanceStatus.PRESENT,
+        subjectName: session.subjectAssignment.subject.name,
+        subjectCode: session.subjectAssignment.subject.code,
+        teacherName: session.teacher.user.name,
+        scannedAt: now,
+        message: "Marked Present",
+    };
+};
+
+const resetStudentDevice = async (
+    studentId: string,
+    actorUserId?: string | undefined
+) => {
     const student = await prisma.student.findUnique({
         where: { id: studentId },
         select: { id: true, name: true },
@@ -754,13 +1202,22 @@ const resetStudentDevice = async (studentId: string) => {
         throw new AppError(httpCode.NOT_FOUND, "Student not found");
     }
 
-    await prisma.student.update({
-        where: { id: studentId },
-        data: {
-            boundDeviceHash: null,
-            deviceBoundAt: null,
-        },
-    });
+    await prisma.$transaction([
+        prisma.student.update({
+            where: { id: studentId },
+            data: {
+                boundDeviceHash: null,
+                deviceBoundAt: null,
+            },
+        }),
+        prisma.attendanceAuditLog.create({
+            data: {
+                studentId: student.id,
+                userId: actorUserId ?? null,
+                reason: AttendanceAuditReason.DEVICE_RESET,
+            },
+        }),
+    ]);
 
     return { studentId: student.id, name: student.name };
 };
@@ -802,6 +1259,8 @@ export const attendanceService = {
     updateSessionStatus,
     manualOverride,
     verifyScan,
+    getStudentActiveSessions,
+    submitWirelessAttendance,
     resetStudentDevice,
     getConfig,
     updateConfig,

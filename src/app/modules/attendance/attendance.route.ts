@@ -20,6 +20,11 @@ router.get(
     attendanceController.getQrToken
 );
 router.get(
+    "/sessions/:sessionId/live-code",
+    authorize(Role.TEACHER),
+    attendanceController.getQrToken
+);
+router.get(
     "/sessions/:sessionId/live",
     authorize(Role.TEACHER),
     attendanceController.getLiveFeed
@@ -35,7 +40,17 @@ router.patch(
     attendanceController.manualOverride
 );
 
-// Student QR scan verification
+// Student wireless check-in & QR scan verification
+router.get(
+    "/student/active-sessions",
+    authorize(Role.STUDENT),
+    attendanceController.getStudentActiveSessions
+);
+router.post(
+    "/submit",
+    authorize(Role.STUDENT),
+    attendanceController.submitWirelessAttendance
+);
 router.post(
     "/scan",
     authorize(Role.STUDENT),
