@@ -8,6 +8,11 @@ export const startSessionSchema = z.object({
         .regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD")
         .optional(),
     shift: z.string().trim().max(40).optional(),
+    isProxy: z.boolean().optional(),
+    scheduledTeacherId: z.string().uuid("Invalid scheduledTeacherId").optional(),
+    overrideRoomId: z.string().uuid("Invalid overrideRoomId").optional(),
+    isExtraClass: z.boolean().optional(),
+    periodCount: z.number().int().min(1).max(4).optional(),
     latitude: z.number().min(-90).max(90).optional(),
     longitude: z.number().min(-180).max(180).optional(),
     accuracy: z.number().min(0).max(10000).optional(),
@@ -18,6 +23,7 @@ export const updateSessionStatusSchema = z.object({
         AttendanceSessionStatus.ACTIVE,
         AttendanceSessionStatus.PAUSED,
         AttendanceSessionStatus.ENDED,
+        AttendanceSessionStatus.CANCELLED,
     ]),
 });
 

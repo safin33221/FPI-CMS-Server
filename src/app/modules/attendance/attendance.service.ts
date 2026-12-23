@@ -3,6 +3,7 @@ import {
     AttendanceMethod,
     AttendanceSessionStatus,
     AttendanceStatus,
+    Shift,
     StudentStatus,
 } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
@@ -75,6 +76,20 @@ const assertTeacherOwnsAssignment = async (
     return assignment.subjectAssignment;
 };
 
+const normalizeShiftValue = (shift?: string | null): Shift | null => {
+    if (!shift) return null;
+    const upper = shift.trim().toUpperCase();
+    if (upper === Shift.MORNING) return Shift.MORNING;
+    if (upper === Shift.DAY) return Shift.DAY;
+    return null;
+};
+
+const isSessionConductor = (
+    session: { teacherId: string; conductedByTeacherId: string | null },
+    teacherId: string
+): boolean =>
+    session.teacherId === teacherId || session.conductedByTeacherId === teacherId;
+
 const buildTokenPayload = (
     sessionId: string,
     secret: string,
@@ -105,18 +120,69 @@ const startOrResumeSession = async (
         subjectAssignmentId: string;
         date?: string | undefined;
         shift?: string | undefined;
+        isProxy?: boolean | undefined;
+        scheduledTeacherId?: string | undefined;
+        overrideRoomId?: string | undefined;
+        isExtraClass?: boolean | undefined;
+        periodCount?: number | undefined;
         latitude?: number | undefined;
         longitude?: number | undefined;
         accuracy?: number | undefined;
     }
 ) => {
     const teacher = await resolveTeacher(userId);
-    const subjectAssignment = await assertTeacherOwnsAssignment(
-        teacher.id,
-        payload.subjectAssignmentId
-    );
+    let subjectAssignment: {
+        id: string;
+        subject: { id: string; code: string; name: string };
+        department: { id: string; code: string; name: string };
+        semester: { id: string; name: string; number: number };
+    };
+    let scheduledTeacherId = teacher.id;
+
+    if (payload.isProxy) {
+        const assignment = await prisma.subjectAssignment.findUnique({
+            where: { id: payload.subjectAssignmentId },
+            include: {
+                subject: { select: { id: true, code: true, name: true } },
+                department: { select: { id: true, code: true, name: true } },
+                semester: { select: { id: true, name: true, number: true } },
+                teachingAssignments: {
+                    where: { isActive: true },
+                    select: { teacherId: true },
+                    take: 1,
+                },
+            },
+        });
+        if (!assignment) {
+            throw new AppError(httpCode.NOT_FOUND, "Subject assignment not found");
+        }
+        subjectAssignment = assignment;
+        scheduledTeacherId =
+            payload.scheduledTeacherId ??
+            assignment.teachingAssignments[0]?.teacherId ??
+            teacher.id;
+    } else {
+        subjectAssignment = await assertTeacherOwnsAssignment(
+            teacher.id,
+            payload.subjectAssignmentId
+        );
+    }
+
+    let overrideRoom: { id: string; roomCode: string; buildingName: string } | null = null;
+    if (payload.overrideRoomId) {
+        overrideRoom = await prisma.room.findUnique({
+            where: { id: payload.overrideRoomId },
+            select: { id: true, roomCode: true, buildingName: true },
+        });
+        if (!overrideRoom) {
+            throw new AppError(httpCode.NOT_FOUND, "Override room not found");
+        }
+    }
+
     const targetDate = payload.date || getDhakaDateString();
     const config = await getOrCreateConfig();
+    const isExtraClass = payload.isExtraClass ?? false;
+    const periodCount = payload.periodCount ?? 1;
 
     const currentAcademicSession = await prisma.academicSession.findFirst({
         where: { isCurrent: true },
@@ -126,9 +192,11 @@ const startOrResumeSession = async (
     // Resume an existing ACTIVE or PAUSED session for today's class if one exists
     let session = await prisma.attendanceSession.findFirst({
         where: {
-            teacherId: teacher.id,
+            OR: [{ teacherId: teacher.id }, { conductedByTeacherId: teacher.id }],
             subjectAssignmentId: payload.subjectAssignmentId,
             date: targetDate,
+            isExtraClass,
+            ...(payload.shift ? { shift: payload.shift } : {}),
             status: {
                 in: [AttendanceSessionStatus.ACTIVE, AttendanceSessionStatus.PAUSED],
             },
@@ -151,6 +219,9 @@ const startOrResumeSession = async (
             data: {
                 status: AttendanceSessionStatus.ACTIVE,
                 pausedAt: null,
+                ...(payload.overrideRoomId !== undefined
+                    ? { overrideRoomId: payload.overrideRoomId }
+                    : {}),
                 ...gpsUpdate,
             },
         });
@@ -163,7 +234,11 @@ const startOrResumeSession = async (
         session = await prisma.attendanceSession.create({
             data: {
                 subjectAssignmentId: payload.subjectAssignmentId,
-                teacherId: teacher.id,
+                teacherId: scheduledTeacherId,
+                conductedByTeacherId: teacher.id,
+                overrideRoomId: payload.overrideRoomId ?? null,
+                isExtraClass,
+                periodCount,
                 academicSessionId: currentAcademicSession?.id ?? null,
                 date: targetDate,
                 shift: payload.shift ?? null,
@@ -192,6 +267,12 @@ const startOrResumeSession = async (
             status: session.status,
             date: session.date,
             shift: session.shift,
+            isExtraClass: session.isExtraClass,
+            periodCount: session.periodCount,
+            isProxy:
+                session.conductedByTeacherId !== null &&
+                session.conductedByTeacherId !== session.teacherId,
+            overrideRoom,
             rotationSeconds: session.rotationSeconds,
             graceSeconds: session.graceSeconds,
             geofenceRequired: session.geofenceRequired,
@@ -212,7 +293,7 @@ const getQrToken = async (userId: string, sessionId: string) => {
         where: { id: sessionId },
     });
 
-    if (!session || session.teacherId !== teacher.id) {
+    if (!session || !isSessionConductor(session, teacher.id)) {
         throw new AppError(httpCode.NOT_FOUND, "Attendance session not found");
     }
 
@@ -239,6 +320,10 @@ const getSessionLiveFeed = async (userId: string, sessionId: string) => {
     const session = await prisma.attendanceSession.findUnique({
         where: { id: sessionId },
         include: {
+            overrideRoom: { select: { id: true, roomCode: true, buildingName: true } },
+            conductedByTeacher: {
+                include: { user: { select: { name: true } } },
+            },
             subjectAssignment: {
                 include: {
                     subject: { select: { id: true, code: true, name: true } },
@@ -249,9 +334,11 @@ const getSessionLiveFeed = async (userId: string, sessionId: string) => {
         },
     });
 
-    if (!session || session.teacherId !== teacher.id) {
+    if (!session || !isSessionConductor(session, teacher.id)) {
         throw new AppError(httpCode.NOT_FOUND, "Attendance session not found");
     }
+
+    const sessionShiftFilter = normalizeShiftValue(session.shift);
 
     const [students, records, auditCount] = await Promise.all([
         prisma.student.findMany({
@@ -259,6 +346,7 @@ const getSessionLiveFeed = async (userId: string, sessionId: string) => {
                 departmentId: session.subjectAssignment.departmentId,
                 semesterId: session.subjectAssignment.semesterId,
                 status: { notIn: INACTIVE_STUDENT_STATUSES },
+                ...(sessionShiftFilter ? { shift: sessionShiftFilter } : {}),
             },
             select: {
                 id: true,
@@ -326,6 +414,14 @@ const getSessionLiveFeed = async (userId: string, sessionId: string) => {
             id: session.id,
             status: session.status,
             date: session.date,
+            shift: session.shift,
+            isExtraClass: session.isExtraClass,
+            periodCount: session.periodCount,
+            isProxy:
+                session.conductedByTeacherId !== null &&
+                session.conductedByTeacherId !== session.teacherId,
+            conductedByTeacherName: session.conductedByTeacher?.user.name ?? null,
+            overrideRoom: session.overrideRoom,
             startedAt: session.startedAt,
             endedAt: session.endedAt,
             teacherGpsActive:
@@ -358,23 +454,30 @@ const updateSessionStatus = async (
         where: { id: sessionId },
     });
 
-    if (!session || session.teacherId !== teacher.id) {
+    if (!session || !isSessionConductor(session, teacher.id)) {
         throw new AppError(httpCode.NOT_FOUND, "Attendance session not found");
     }
 
-    if (session.status === AttendanceSessionStatus.ENDED) {
+    if (
+        session.status === AttendanceSessionStatus.ENDED ||
+        session.status === AttendanceSessionStatus.CANCELLED
+    ) {
         throw new AppError(
             httpCode.BAD_REQUEST,
-            "Session has already ended. Start a new session instead."
+            "Session has already ended or been cancelled. Start a new session instead."
         );
     }
+
+    const isTerminalStatus =
+        status === AttendanceSessionStatus.ENDED ||
+        status === AttendanceSessionStatus.CANCELLED;
 
     const updated = await prisma.attendanceSession.update({
         where: { id: sessionId },
         data: {
             status,
             pausedAt: status === AttendanceSessionStatus.PAUSED ? new Date() : null,
-            endedAt: status === AttendanceSessionStatus.ENDED ? new Date() : null,
+            endedAt: isTerminalStatus ? new Date() : null,
         },
     });
 
@@ -405,13 +508,13 @@ const manualOverride = async (
         },
     });
 
-    if (!session || session.teacherId !== teacher.id) {
+    if (!session || !isSessionConductor(session, teacher.id)) {
         throw new AppError(httpCode.NOT_FOUND, "Attendance session not found");
     }
 
     const student = await prisma.student.findUnique({
         where: { id: payload.studentId },
-        select: { id: true, departmentId: true, semesterId: true },
+        select: { id: true, departmentId: true, semesterId: true, shift: true },
     });
 
     if (
@@ -422,6 +525,14 @@ const manualOverride = async (
         throw new AppError(
             httpCode.BAD_REQUEST,
             "Student is not enrolled in this class"
+        );
+    }
+
+    const sessionShift = normalizeShiftValue(session.shift);
+    if (sessionShift && student.shift !== sessionShift) {
+        throw new AppError(
+            httpCode.FORBIDDEN,
+            `Student belongs to ${student.shift} shift and cannot be marked in a ${sessionShift} shift session`
         );
     }
 
@@ -508,6 +619,7 @@ const verifyScan = async (
             name: true,
             roll: true,
             status: true,
+            shift: true,
             departmentId: true,
             semesterId: true,
             boundDeviceHash: true,
@@ -596,7 +708,7 @@ const verifyScan = async (
         );
     }
 
-    // 3. Enrollment guard
+    // 3. Enrollment & shift guard
     if (
         student.departmentId !== session.subjectAssignment.departmentId ||
         student.semesterId !== session.subjectAssignment.semesterId
@@ -612,6 +724,27 @@ const verifyScan = async (
         throw new AppError(
             httpCode.FORBIDDEN,
             "You are not enrolled in this class"
+        );
+    }
+
+    const qrSessionShift = normalizeShiftValue(session.shift);
+    if (qrSessionShift && student.shift !== qrSessionShift) {
+        await logAudit({
+            sessionId: session.id,
+            studentId: student.id,
+            userId,
+            deviceHash: payload.deviceHash,
+            reason: AttendanceAuditReason.NOT_ENROLLED,
+            metadata: {
+                reason: "SHIFT_MISMATCH",
+                studentShift: student.shift,
+                sessionShift: qrSessionShift,
+            },
+            ipAddress,
+        });
+        throw new AppError(
+            httpCode.FORBIDDEN,
+            `This session is for ${qrSessionShift} shift students only`
         );
     }
 
@@ -795,8 +928,10 @@ const getStudentActiveSessions = async (userId: string) => {
         where: { userId },
         select: {
             id: true,
+            shift: true,
             departmentId: true,
             semesterId: true,
+            semester: { select: { number: true } },
         },
     });
 
@@ -804,8 +939,13 @@ const getStudentActiveSessions = async (userId: string) => {
         throw new AppError(httpCode.NOT_FOUND, "Student profile not found");
     }
 
+    // 8th-semester students are on Industrial Attachment; skip mandatory classroom attendance
+    if (student.semester.number === 8) {
+        return [];
+    }
+
     const today = getDhakaDateString();
-    const sessions = await prisma.attendanceSession.findMany({
+    const rawSessions = await prisma.attendanceSession.findMany({
         where: {
             status: AttendanceSessionStatus.ACTIVE,
             date: today,
@@ -827,6 +967,11 @@ const getStudentActiveSessions = async (userId: string) => {
             },
         },
         orderBy: { startedAt: "desc" },
+    });
+
+    const sessions = rawSessions.filter((s) => {
+        const sessionShift = normalizeShiftValue(s.shift);
+        return !sessionShift || sessionShift === student.shift;
     });
 
     if (sessions.length === 0) return [];
@@ -890,6 +1035,7 @@ const submitWirelessAttendance = async (
             name: true,
             roll: true,
             status: true,
+            shift: true,
             departmentId: true,
             semesterId: true,
             boundDeviceHash: true,
@@ -970,7 +1116,7 @@ const submitWirelessAttendance = async (
         );
     }
 
-    // 2. Enrollment check
+    // 2. Enrollment & shift check
     if (
         student.departmentId !== session.subjectAssignment.departmentId ||
         student.semesterId !== session.subjectAssignment.semesterId
@@ -986,6 +1132,27 @@ const submitWirelessAttendance = async (
         throw new AppError(
             httpCode.FORBIDDEN,
             "You are not enrolled in this class"
+        );
+    }
+
+    const wirelessSessionShift = normalizeShiftValue(session.shift);
+    if (wirelessSessionShift && student.shift !== wirelessSessionShift) {
+        await logAudit({
+            sessionId: session.id,
+            studentId: student.id,
+            userId,
+            deviceHash: payload.deviceHash,
+            reason: AttendanceAuditReason.NOT_ENROLLED,
+            metadata: {
+                reason: "SHIFT_MISMATCH",
+                studentShift: student.shift,
+                sessionShift: wirelessSessionShift,
+            },
+            ipAddress,
+        });
+        throw new AppError(
+            httpCode.FORBIDDEN,
+            `This session is for ${wirelessSessionShift} shift students only`
         );
     }
 

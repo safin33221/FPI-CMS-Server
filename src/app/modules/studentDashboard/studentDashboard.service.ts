@@ -1,4 +1,10 @@
-import { AttendanceStatus, StudentStatus, Weekday } from "@prisma/client";
+import {
+    AttendanceSessionStatus,
+    AttendanceStatus,
+    Shift,
+    StudentStatus,
+    Weekday,
+} from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import httpCode from "../../utils/httpStatus.js";
@@ -55,9 +61,13 @@ const resolveStudentProfile = async (userId: string) => {
     return student;
 };
 
+const getShiftTimeFilter = (shift: Shift) =>
+    shift === Shift.DAY ? { gte: "13:15" } : { lt: "13:15" };
+
 const filterEligibleAttendanceRecords = <
     T extends {
         date: string;
+        session?: { status: AttendanceSessionStatus; periodCount: number } | null;
         subjectAssignment?: { semester?: { number: number } | null } | null;
     }
 >(
@@ -73,6 +83,9 @@ const filterEligibleAttendanceRecords = <
     const cutoffDate = admissionDate ? admissionDate.toISOString().slice(0, 10) : null;
 
     return records.filter((r) => {
+        if (r.session?.status === AttendanceSessionStatus.CANCELLED) {
+            return false;
+        }
         const semNumber = r.subjectAssignment?.semester?.number;
         if (semNumber !== undefined && semNumber !== null && semNumber < student.joinedSemester) {
             return false;
@@ -84,8 +97,32 @@ const filterEligibleAttendanceRecords = <
     });
 };
 
+const getWeightedAttendanceStats = (
+    records: Array<{
+        status: AttendanceStatus;
+        session?: { periodCount: number } | null;
+    }>
+) => {
+    let total = 0;
+    let present = 0;
+    let late = 0;
+    let absent = 0;
+
+    for (const r of records) {
+        const weight = r.session?.periodCount ?? 1;
+        total += weight;
+        if (r.status === AttendanceStatus.PRESENT) present += weight;
+        else if (r.status === AttendanceStatus.LATE) late += weight;
+        else if (r.status === AttendanceStatus.ABSENT) absent += weight;
+    }
+
+    const rate = total > 0 ? Math.round(((present + late) / total) * 100) : 0;
+    return { total, present, late, absent, rate };
+};
+
 const getStudentOverview = async (userId: string) => {
     const student = await resolveStudentProfile(userId);
+    const isIndustrialAttachment = student.semester.number === 8;
     const currentSession = await prisma.academicSession.findFirst({
         where: { isCurrent: true },
         select: { id: true, name: true, startDate: true, endDate: true, isCurrent: true },
@@ -113,32 +150,36 @@ const getStudentOverview = async (userId: string) => {
             },
             orderBy: { subject: { code: "asc" } },
         }),
-        prisma.classRoutine.findMany({
-            where: {
-                isActive: true,
-                subjectAssignment: {
-                    departmentId: student.departmentId,
-                    semesterId: student.semesterId,
-                },
-            },
-            include: {
-                room: true,
-                teacher: {
-                    include: {
-                        user: { select: { name: true } },
-                    },
-                },
-                subjectAssignment: {
-                    include: {
-                        subject: { select: { code: true, name: true } },
-                    },
-                },
-            },
-            orderBy: [{ day: "asc" }, { startTime: "asc" }],
-        }),
+        isIndustrialAttachment
+            ? Promise.resolve([])
+            : prisma.classRoutine.findMany({
+                  where: {
+                      isActive: true,
+                      startTime: getShiftTimeFilter(student.shift),
+                      subjectAssignment: {
+                          departmentId: student.departmentId,
+                          semesterId: student.semesterId,
+                      },
+                  },
+                  include: {
+                      room: true,
+                      teacher: {
+                          include: {
+                              user: { select: { name: true } },
+                          },
+                      },
+                      subjectAssignment: {
+                          include: {
+                              subject: { select: { code: true, name: true } },
+                          },
+                      },
+                  },
+                  orderBy: [{ day: "asc" }, { startTime: "asc" }],
+              }),
         prisma.attendanceRecord.findMany({
             where: { studentId: student.id },
             include: {
+                session: { select: { status: true, periodCount: true } },
                 subjectAssignment: {
                     include: {
                         subject: { select: { code: true, name: true } },
@@ -185,18 +226,13 @@ const getStudentOverview = async (userId: string) => {
         attendanceRecords,
         student
     );
-    const totalAtt = eligibleAttendanceRecords.length;
-    const presentAtt = eligibleAttendanceRecords.filter(
-        (r) => r.status === AttendanceStatus.PRESENT
-    ).length;
-    const lateAtt = eligibleAttendanceRecords.filter(
-        (r) => r.status === AttendanceStatus.LATE
-    ).length;
-    const absentAtt = eligibleAttendanceRecords.filter(
-        (r) => r.status === AttendanceStatus.ABSENT
-    ).length;
-    const attendanceRate =
-        totalAtt > 0 ? Math.round(((presentAtt + lateAtt) / totalAtt) * 100) : 0;
+    const {
+        total: totalAtt,
+        present: presentAtt,
+        late: lateAtt,
+        absent: absentAtt,
+        rate: attendanceRate,
+    } = getWeightedAttendanceStats(eligibleAttendanceRecords);
 
     const avgPercentage =
         studentMarks.length > 0
@@ -228,6 +264,7 @@ const getStudentOverview = async (userId: string) => {
             transferDate: student.transferDate,
             tcNumber: student.tcNumber,
             isReadOnly: isReadOnlyStudentStatus(student.status),
+            isIndustrialAttachment,
             email: student.user?.email ?? null,
             profileImage: student.user?.profileImage ?? null,
             department: student.department,
@@ -241,6 +278,7 @@ const getStudentOverview = async (userId: string) => {
             weeklyClasses: routines.length,
             todaysClasses: todaysClasses.length,
             attendanceRate,
+            mandatoryAttendanceEnforced: !isIndustrialAttachment,
             totalAttendanceSessions: totalAtt,
             assessmentsRecorded: studentMarks.length,
             averagePercentage: avgPercentage,
@@ -306,7 +344,10 @@ const getStudentSubjects = async (userId: string) => {
                     },
                 },
                 routines: {
-                    where: { isActive: true },
+                    where: {
+                        isActive: true,
+                        startTime: getShiftTimeFilter(student.shift),
+                    },
                     include: { room: true },
                     orderBy: [{ day: "asc" }, { startTime: "asc" }],
                 },
@@ -316,6 +357,7 @@ const getStudentSubjects = async (userId: string) => {
         prisma.attendanceRecord.findMany({
             where: { studentId: student.id },
             include: {
+                session: { select: { status: true, periodCount: true } },
                 subjectAssignment: {
                     include: {
                         semester: { select: { number: true } },
@@ -338,11 +380,8 @@ const getStudentSubjects = async (userId: string) => {
         const subAtt = eligibleAttendanceRecords.filter(
             (r) => r.subjectAssignmentId === sa.id
         );
-        const present = subAtt.filter(
-            (r) => r.status === AttendanceStatus.PRESENT || r.status === AttendanceStatus.LATE
-        ).length;
-        const attendanceRate =
-            subAtt.length > 0 ? Math.round((present / subAtt.length) * 100) : null;
+        const stats = getWeightedAttendanceStats(subAtt);
+        const attendanceRate = stats.total > 0 ? stats.rate : null;
 
         const latestMark = marks.find((m) => m.subjectAssignmentId === sa.id);
 
@@ -361,17 +400,20 @@ const getStudentSubjects = async (userId: string) => {
                 email: ta.teacher.user.email,
                 phone: ta.teacher.user.phone,
             })),
-            routines: sa.routines.map((r) => ({
-                id: r.id,
-                day: r.day,
-                startTime: r.startTime,
-                endTime: r.endTime,
-                roomCode: r.room.roomCode,
-                buildingName: r.room.buildingName,
-            })),
+            routines:
+                student.semester.number === 8
+                    ? []
+                    : sa.routines.map((r) => ({
+                          id: r.id,
+                          day: r.day,
+                          startTime: r.startTime,
+                          endTime: r.endTime,
+                          roomCode: r.room.roomCode,
+                          buildingName: r.room.buildingName,
+                      })),
             attendanceSummary: {
-                totalSessions: subAtt.length,
-                presentCount: present,
+                totalSessions: stats.total,
+                presentCount: stats.present + stats.late,
                 rate: attendanceRate,
             },
             latestMark: latestMark
@@ -391,6 +433,7 @@ const getStudentAttendance = async (userId: string) => {
         prisma.attendanceRecord.findMany({
             where: { studentId: student.id },
             include: {
+                session: { select: { status: true, periodCount: true } },
                 subjectAssignment: {
                     include: {
                         subject: { select: { id: true, code: true, name: true } },
@@ -422,17 +465,7 @@ const getStudentAttendance = async (userId: string) => {
 
     const subjectBreakdown = subjectAssignments.map((sa) => {
         const subRecords = eligibleRecords.filter((r) => r.subjectAssignmentId === sa.id);
-        const present = subRecords.filter(
-            (r) => r.status === AttendanceStatus.PRESENT
-        ).length;
-        const late = subRecords.filter(
-            (r) => r.status === AttendanceStatus.LATE
-        ).length;
-        const absent = subRecords.filter(
-            (r) => r.status === AttendanceStatus.ABSENT
-        ).length;
-        const total = subRecords.length;
-        const rate = total > 0 ? Math.round(((present + late) / total) * 100) : 0;
+        const { total, present, late, absent, rate } = getWeightedAttendanceStats(subRecords);
 
         return {
             subjectAssignmentId: sa.id,
@@ -446,11 +479,13 @@ const getStudentAttendance = async (userId: string) => {
         };
     });
 
-    const total = eligibleRecords.length;
-    const present = eligibleRecords.filter((r) => r.status === AttendanceStatus.PRESENT).length;
-    const late = eligibleRecords.filter((r) => r.status === AttendanceStatus.LATE).length;
-    const absent = eligibleRecords.filter((r) => r.status === AttendanceStatus.ABSENT).length;
-    const overallRate = total > 0 ? Math.round(((present + late) / total) * 100) : 0;
+    const {
+        total,
+        present,
+        late,
+        absent,
+        rate: overallRate,
+    } = getWeightedAttendanceStats(eligibleRecords);
 
     return {
         summary: {
