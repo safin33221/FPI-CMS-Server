@@ -3,6 +3,7 @@ import {
     AttendanceMethod,
     AttendanceSessionStatus,
     AttendanceStatus,
+    Role,
     Shift,
     StudentStatus,
 } from "@prisma/client";
@@ -1365,15 +1366,46 @@ const submitWirelessAttendance = async (
 
 const resetStudentDevice = async (
     studentId: string,
-    actorUserId?: string | undefined
+    actorUserId?: string | undefined,
+    actorRole?: Role | undefined
 ) => {
     const student = await prisma.student.findUnique({
         where: { id: studentId },
-        select: { id: true, name: true },
+        select: {
+            id: true,
+            name: true,
+            departmentId: true,
+            semesterId: true,
+        },
     });
 
     if (!student) {
         throw new AppError(httpCode.NOT_FOUND, "Student not found");
+    }
+
+    if (actorRole === Role.TEACHER) {
+        if (!actorUserId) {
+            throw new AppError(httpCode.UNAUTHORIZED, "Unauthorized");
+        }
+        const teacher = await resolveTeacher(actorUserId);
+        const assignedClass = await prisma.teachingAssignment.findFirst({
+            where: {
+                teacherId: teacher.id,
+                isActive: true,
+                subjectAssignment: {
+                    departmentId: student.departmentId,
+                    semesterId: student.semesterId,
+                    isActive: true,
+                },
+            },
+            select: { id: true },
+        });
+        if (!assignedClass) {
+            throw new AppError(
+                httpCode.FORBIDDEN,
+                "Teachers can only reset devices for students in their assigned classes"
+            );
+        }
     }
 
     await prisma.$transaction([
@@ -1389,6 +1421,7 @@ const resetStudentDevice = async (
                 studentId: student.id,
                 userId: actorUserId ?? null,
                 reason: AttendanceAuditReason.DEVICE_RESET,
+                ...(actorRole ? { metadata: { actorRole } } : {}),
             },
         }),
     ]);

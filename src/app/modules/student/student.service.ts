@@ -268,7 +268,7 @@ const verifyStudent = async (data: {
   })
 
   if (!student) {
-    return new AppError(httpCode.NOT_FOUND, "No matching student found. Please check your credentials.");
+    throw new AppError(httpCode.NOT_FOUND, "No matching student found. Please check your credentials.");
   }
   return {
     success: true,

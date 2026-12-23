@@ -68,7 +68,7 @@ const updateUser = catchAsync(
 
 const updateProfile = catchAsync(
     async (req: Request, res: Response, _next: NextFunction) => {
-        const userId = (req as any).user.userId;
+        const userId = req.user.id;
 
         const result = await userService.updateProfile(
             userId,
@@ -88,7 +88,8 @@ const updateUserStatus = catchAsync(
     async (req: Request, res: Response, _next: NextFunction) => {
         const result = await userService.updateUserStatus(
             req.params.id as string,
-            req.body
+            req.body,
+            req.user.id
         );
 
         sendResponse(res, {
@@ -104,7 +105,8 @@ const updateUserRole = catchAsync(
     async (req: Request, res: Response, _next: NextFunction) => {
         const result = await userService.updateUserRole(
             req.params.id as string,
-            req.body
+            req.body,
+            req.user.id
         );
 
         sendResponse(res, {
@@ -118,7 +120,7 @@ const updateUserRole = catchAsync(
 
 const uploadAvatar = catchAsync(
     async (req: Request, res: Response, _next: NextFunction) => {
-        const userId = (req as any).user.userId;
+        const userId = req.user.id;
 
         const result = await userService.uploadAvatar(
             userId,
@@ -136,7 +138,10 @@ const uploadAvatar = catchAsync(
 
 const deleteUser = catchAsync(
     async (req: Request, res: Response, _next: NextFunction) => {
-        const result = await userService.deleteUser(req.params.id as string);
+        const result = await userService.deleteUser(
+            req.params.id as string,
+            req.user.id
+        );
 
         sendResponse(res, {
             status: httpCode.OK,

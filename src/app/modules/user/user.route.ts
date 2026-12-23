@@ -1,27 +1,57 @@
+import { Role } from "@prisma/client";
 import { Router } from "express";
-import { userController } from "./user.controller.js";
 import { authenticate } from "../../middleware/Authenticate.js";
-
-
+import { authorize } from "../../middleware/authorize.js";
+import { userController } from "./user.controller.js";
 
 const router: Router = Router();
 
-router.get("/", userController.getAllUser);
-
+// Self-service profile endpoints (authenticated user only)
 router.get("/my-profile", authenticate, userController.getMyProfile);
+router.patch("/update-profile", authenticate, userController.updateProfile);
+router.patch("/upload-avatar", authenticate, userController.uploadAvatar);
 
-router.get("/:id", userController.getSingleUser);
+// Admin / Principal user management endpoints
+router.get(
+    "/",
+    authenticate,
+    authorize(Role.ADMIN, Role.PRINCIPAL),
+    userController.getAllUser
+);
 
-router.patch("/update-profile", userController.updateProfile);
+router.get(
+    "/:id",
+    authenticate,
+    authorize(Role.ADMIN, Role.PRINCIPAL),
+    userController.getSingleUser
+);
 
-router.patch("/:id", userController.updateUser);
+router.patch(
+    "/:id",
+    authenticate,
+    authorize(Role.ADMIN, Role.PRINCIPAL),
+    userController.updateUser
+);
 
-router.patch("/:id/status", userController.updateUserStatus);
+router.patch(
+    "/:id/status",
+    authenticate,
+    authorize(Role.ADMIN, Role.PRINCIPAL),
+    userController.updateUserStatus
+);
 
-router.patch("/:id/role", userController.updateUserRole);
+router.patch(
+    "/:id/role",
+    authenticate,
+    authorize(Role.ADMIN),
+    userController.updateUserRole
+);
 
-router.patch("/upload-avatar", userController.uploadAvatar);
-
-router.delete("/:id", userController.deleteUser);
+router.delete(
+    "/:id",
+    authenticate,
+    authorize(Role.ADMIN),
+    userController.deleteUser
+);
 
 export const UserRoutes: Router = router;

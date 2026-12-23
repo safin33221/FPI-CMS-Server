@@ -1,6 +1,8 @@
+import { Role } from "@prisma/client";
 import { Router } from "express";
 
 import { authenticate } from "../../middleware/Authenticate.js";
+import { authorize } from "../../middleware/authorize.js";
 
 import { departmentController } from "./department.controller.js";
 
@@ -9,12 +11,13 @@ const router: Router = Router();
 router.post(
     "/",
     authenticate,
+    authorize(Role.ADMIN),
     departmentController.createDepartment
 );
 
 router.get(
     "/",
-    // authenticate,
+    authenticate,
     departmentController.getAllDepartment
 );
 
@@ -27,12 +30,14 @@ router.get(
 router.patch(
     "/:id",
     authenticate,
+    authorize(Role.ADMIN),
     departmentController.updateDepartment
 );
 
 router.delete(
     "/:id",
     authenticate,
+    authorize(Role.ADMIN),
     departmentController.deleteDepartment
 );
 

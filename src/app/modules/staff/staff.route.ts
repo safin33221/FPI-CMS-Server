@@ -8,12 +8,6 @@ import { authorize } from "../../middleware/authorize.js";
 
 const router: Router = Router();
 
-router.get(
-    "/:id",
-    authenticate,
-    staffController.getSingleStaff
-);
-
 router.post(
     "/",
     authenticate,
@@ -22,15 +16,43 @@ router.post(
 );
 
 router.get(
+    "/department/teachers",
+    authenticate,
+    authorize(
+        Role.ADMIN,
+        Role.PRINCIPAL,
+        Role.REGISTRAR,
+        Role.DEPARTMENT_HEAD,
+        Role.TEACHER,
+        Role.STUDENT
+    ),
+    staffController.getDepartmentTeachers
+);
+
+router.get(
     "/",
     authenticate,
+    authorize(
+        Role.ADMIN,
+        Role.PRINCIPAL,
+        Role.REGISTRAR,
+        Role.DEPARTMENT_HEAD,
+        Role.TEACHER
+    ),
     staffController.getAllStaff
 );
 
 router.get(
-    "/department/teachers",
+    "/:id",
     authenticate,
-    staffController.getDepartmentTeachers
+    authorize(
+        Role.ADMIN,
+        Role.PRINCIPAL,
+        Role.REGISTRAR,
+        Role.DEPARTMENT_HEAD,
+        Role.TEACHER
+    ),
+    staffController.getSingleStaff
 );
 
 

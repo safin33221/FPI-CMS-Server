@@ -1,3 +1,4 @@
+import { Role } from "@prisma/client";
 import type { NextFunction, Request, Response } from "express";
 import catchAsync from "../../utils/catchAsync.js";
 import sendResponse from "../../utils/sendResponse.js";
@@ -146,7 +147,8 @@ const resetStudentDevice = catchAsync(
     async (req: Request, res: Response, _next: NextFunction) => {
         const result = await attendanceService.resetStudentDevice(
             req.params.studentId as string,
-            req.user.id
+            req.user.id,
+            req.user.role as Role
         );
         sendResponse(res, {
             status: httpCode.OK,

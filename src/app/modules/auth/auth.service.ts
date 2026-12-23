@@ -40,7 +40,7 @@ const registerStudent = async (data: {
         })
 
     if (existingUser) {
-        return new AppError(httpCode.FORBIDDEN, "Student account already registered")
+        throw new AppError(httpCode.FORBIDDEN, "Student account already registered")
     }
 
     // 3. Check duplicate email
