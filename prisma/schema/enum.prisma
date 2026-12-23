@@ -40,6 +40,12 @@ enum Shift {
   DAY
 }
 
+enum TeacherShift {
+  MORNING
+  DAY
+  BOTH
+}
+
 enum Weekday {
   SATURDAY
   SUNDAY

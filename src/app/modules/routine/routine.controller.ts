@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { Weekday } from "@prisma/client";
+import { Shift, Weekday } from "@prisma/client";
 import catchAsync from "../../utils/catchAsync.js";
 import sendResponse from "../../utils/sendResponse.js";
 import httpCode from "../../utils/httpStatus.js";
@@ -17,8 +17,10 @@ const getRoutines = catchAsync(async (req: Request, res: Response, _next: NextFu
     const semesterId = typeof req.query.semesterId === "string" ? req.query.semesterId : undefined;
     const departmentId = typeof req.query.departmentId === "string" ? req.query.departmentId : undefined;
     const day = typeof req.query.day === "string" ? (req.query.day as Weekday) : undefined;
+    const rawShift = typeof req.query.shift === "string" ? req.query.shift.toUpperCase() : undefined;
+    const shift = rawShift === Shift.MORNING || rawShift === Shift.DAY ? (rawShift as Shift) : undefined;
     const user = (req as AuthenticatedRequest).user;
-    const result = await routineService.getRoutines(user, { semesterId, departmentId, day });
+    const result = await routineService.getRoutines(user, { semesterId, departmentId, day, shift });
     sendResponse(res, { status: httpCode.OK, success: true, message: "Class routines retrieved successfully", data: result });
 });
 

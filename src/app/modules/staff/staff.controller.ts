@@ -92,7 +92,8 @@ const getSingleStaff = catchAsync(
 );
 
 const updateTeacherShiftSchema = z.object({
-    primaryShift: z.enum(["MORNING", "DAY"]).nullable(),
+    shift: z.enum(["MORNING", "DAY", "BOTH"]).optional(),
+    primaryShift: z.enum(["MORNING", "DAY"]).nullable().optional(),
 });
 
 const updateTeacherShift = catchAsync(
@@ -102,18 +103,24 @@ const updateTeacherShift = catchAsync(
         _next: NextFunction
     ) => {
         const parsed = updateTeacherShiftSchema.parse(req.body);
+        const resolvedShift =
+            parsed.shift ??
+            (parsed.primaryShift === "MORNING"
+                ? "MORNING"
+                : parsed.primaryShift === "DAY"
+                    ? "DAY"
+                    : "BOTH");
+
         const result = await staffService.updateTeacherShift(
             (req as any).user,
             String(req.params.teacherId),
-            parsed.primaryShift
+            resolvedShift
         );
 
         sendResponse(res, {
             status: httpCode.OK,
             success: true,
-            message: parsed.primaryShift
-                ? "Teacher shift updated successfully"
-                : "Teacher shift removed successfully",
+            message: `Teacher shift updated to ${resolvedShift}`,
             data: result,
         });
     }

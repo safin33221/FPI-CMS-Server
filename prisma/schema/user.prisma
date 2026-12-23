@@ -82,6 +82,7 @@ model Teacher {
 
     designation   String
     qualification String?
+    shift         TeacherShift @default(BOTH)
     primaryShift  Shift?
 
     joiningDate     DateTime?

@@ -1,9 +1,14 @@
-import { AttendanceStatus, ExamType, StudentStatus, Weekday } from "@prisma/client";
+import { AttendanceStatus, ExamType, Shift, StudentStatus, TeacherShift, Weekday } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import httpCode from "../../utils/httpStatus.js";
 import { INACTIVE_STUDENT_STATUSES } from "../../utils/studentStatus.js";
-import { getDhakaWeekday } from "../../utils/timeAndShift.js";
+import {
+    assertTeacherShiftAccess,
+    getDhakaWeekday,
+    resolveTeacherAllowedShifts,
+    resolveTeacherQueryShiftFilter,
+} from "../../utils/timeAndShift.js";
 
 const WEEKDAY_ORDER: Weekday[] = [
     Weekday.SATURDAY,
@@ -46,10 +51,17 @@ const resolveTeacherProfile = async (userId: string) => {
     return teacher;
 };
 
-const getTeacherSubjectAssignments = async (teacherId: string) => {
+const getTeacherSubjectAssignments = async (
+    teacherId: string,
+    teacherShift: TeacherShift,
+    requestedShift?: Shift
+) => {
+    const shiftFilter = resolveTeacherQueryShiftFilter(teacherShift, requestedShift);
+    const shiftWhere = shiftFilter.shift ? { shift: shiftFilter.shift } : {};
+
     const [teachingAssignments, routines] = await Promise.all([
         prisma.teachingAssignment.findMany({
-            where: { teacherId, isActive: true },
+            where: { teacherId, isActive: true, ...shiftWhere },
             include: {
                 academicSession: {
                     select: { id: true, name: true, isCurrent: true },
@@ -65,7 +77,7 @@ const getTeacherSubjectAssignments = async (teacherId: string) => {
             orderBy: { createdAt: "desc" },
         }),
         prisma.classRoutine.findMany({
-            where: { teacherId, isActive: true },
+            where: { teacherId, isActive: true, ...shiftWhere },
             include: {
                 room: true,
                 academicSession: {
@@ -87,6 +99,7 @@ const getTeacherSubjectAssignments = async (teacherId: string) => {
         string,
         {
             subjectAssignmentId: string;
+            shift: Shift;
             subject: (typeof teachingAssignments)[number]["subjectAssignment"]["subject"];
             department: (typeof teachingAssignments)[number]["subjectAssignment"]["department"];
             semester: (typeof teachingAssignments)[number]["subjectAssignment"]["semester"];
@@ -94,6 +107,7 @@ const getTeacherSubjectAssignments = async (teacherId: string) => {
             routines: Array<{
                 id: string;
                 day: Weekday;
+                shift: Shift;
                 startTime: string;
                 endTime: string;
                 roomCode: string;
@@ -105,8 +119,10 @@ const getTeacherSubjectAssignments = async (teacherId: string) => {
     for (const ta of teachingAssignments) {
         const sa = ta.subjectAssignment;
         if (!sa.isActive) continue;
-        map.set(sa.id, {
+        const key = `${sa.id}::${ta.shift}`;
+        map.set(key, {
             subjectAssignmentId: sa.id,
+            shift: ta.shift,
             subject: sa.subject,
             department: sa.department,
             semester: sa.semester,
@@ -118,10 +134,12 @@ const getTeacherSubjectAssignments = async (teacherId: string) => {
     for (const r of routines) {
         const sa = r.subjectAssignment;
         if (!sa.isActive) continue;
-        const existing = map.get(sa.id);
+        const key = `${sa.id}::${r.shift}`;
+        const existing = map.get(key);
         const slot = {
             id: r.id,
             day: r.day,
+            shift: r.shift,
             startTime: r.startTime,
             endTime: r.endTime,
             roomCode: r.room.roomCode,
@@ -133,8 +151,9 @@ const getTeacherSubjectAssignments = async (teacherId: string) => {
                 existing.academicSession = r.academicSession;
             }
         } else {
-            map.set(sa.id, {
+            map.set(key, {
                 subjectAssignmentId: sa.id,
+                shift: r.shift,
                 subject: sa.subject,
                 department: sa.department,
                 semester: sa.semester,
@@ -182,29 +201,34 @@ const assertTeacherAssignedToClass = async (
     return subjectAssignment;
 };
 
-const getTeacherOverview = async (userId: string) => {
+const getTeacherOverview = async (userId: string, requestedShift?: Shift) => {
     const teacher = await resolveTeacherProfile(userId);
     const currentSession = await prisma.academicSession.findFirst({
         where: { isCurrent: true },
         select: { id: true, name: true, startDate: true, endDate: true, isCurrent: true },
     });
 
-    const { items: classes, routines } = await getTeacherSubjectAssignments(teacher.id);
+    const { items: classes, routines } = await getTeacherSubjectAssignments(
+        teacher.id,
+        teacher.shift,
+        requestedShift
+    );
 
-    // Count students per (departmentId, semesterId)
+    // Count students per (departmentId, semesterId, shift)
     const cohortKeys = Array.from(
-        new Set(classes.map((c) => `${c.department.id}::${c.semester.id}`))
+        new Set(classes.map((c) => `${c.department.id}::${c.semester.id}::${c.shift}`))
     );
 
     const cohortStudentCounts = new Map<string, number>();
     await Promise.all(
         cohortKeys.map(async (key) => {
-            const [departmentId, semesterId] = key.split("::");
-            if (!departmentId || !semesterId) return;
+            const [departmentId, semesterId, shift] = key.split("::");
+            if (!departmentId || !semesterId || !shift) return;
             const count = await prisma.student.count({
                 where: {
                     departmentId,
                     semesterId,
+                    shift: shift as Shift,
                     status: { notIn: INACTIVE_STUDENT_STATUSES },
                 },
             });
@@ -234,6 +258,7 @@ const getTeacherOverview = async (userId: string) => {
             startTime: r.startTime,
             endTime: r.endTime,
             day: r.day,
+            shift: r.shift,
         }));
 
     const weeklyCoverage = WEEKDAY_ORDER.map((day) => ({
@@ -299,6 +324,7 @@ const getTeacherOverview = async (userId: string) => {
 
     const assignedClasses = classes.map((c) => ({
         subjectAssignmentId: c.subjectAssignmentId,
+        shift: c.shift,
         subjectCode: c.subject.code,
         subjectName: c.subject.name,
         credit: c.subject.credit ? Number(c.subject.credit) : null,
@@ -307,7 +333,7 @@ const getTeacherOverview = async (userId: string) => {
         semesterName: c.semester.name,
         semesterNumber: c.semester.number,
         studentCount:
-            cohortStudentCounts.get(`${c.department.id}::${c.semester.id}`) ?? 0,
+            cohortStudentCounts.get(`${c.department.id}::${c.semester.id}::${c.shift}`) ?? 0,
         weeklySlotsCount: c.routines.length,
     }));
 
@@ -319,6 +345,7 @@ const getTeacherOverview = async (userId: string) => {
             email: teacher.user.email,
             designation: teacher.designation,
             qualification: teacher.qualification,
+            shift: teacher.shift,
             profileImage: teacher.user.profileImage,
             department: teacher.department,
         },
@@ -339,9 +366,13 @@ const getTeacherOverview = async (userId: string) => {
     };
 };
 
-const getTeacherClasses = async (userId: string) => {
+const getTeacherClasses = async (userId: string, requestedShift?: Shift) => {
     const teacher = await resolveTeacherProfile(userId);
-    const { items } = await getTeacherSubjectAssignments(teacher.id);
+    const { items } = await getTeacherSubjectAssignments(
+        teacher.id,
+        teacher.shift,
+        requestedShift
+    );
 
     const enriched = await Promise.all(
         items.map(async (cls) => {
@@ -350,6 +381,7 @@ const getTeacherClasses = async (userId: string) => {
                     where: {
                         departmentId: cls.department.id,
                         semesterId: cls.semester.id,
+                        shift: cls.shift,
                         status: { notIn: INACTIVE_STUDENT_STATUSES },
                     },
                 }),
@@ -358,6 +390,7 @@ const getTeacherClasses = async (userId: string) => {
                     where: {
                         teacherId: teacher.id,
                         subjectAssignmentId: cls.subjectAssignmentId,
+                        shift: cls.shift,
                     },
                 }),
                 prisma.studentMark.count({
@@ -370,6 +403,7 @@ const getTeacherClasses = async (userId: string) => {
 
             return {
                 subjectAssignmentId: cls.subjectAssignmentId,
+                shift: cls.shift,
                 subject: {
                     ...cls.subject,
                     credit: cls.subject.credit ? Number(cls.subject.credit) : null,
@@ -388,17 +422,26 @@ const getTeacherClasses = async (userId: string) => {
     return enriched;
 };
 
-const getClassStudents = async (userId: string, subjectAssignmentId: string) => {
+const getClassStudents = async (
+    userId: string,
+    subjectAssignmentId: string,
+    requestedShift?: Shift
+) => {
     const teacher = await resolveTeacherProfile(userId);
     const subjectAssignment = await assertTeacherAssignedToClass(
         teacher.id,
         subjectAssignmentId
     );
+    const shiftFilter = resolveTeacherQueryShiftFilter(teacher.shift, requestedShift);
+    const allowedShifts = shiftFilter.shift
+        ? [shiftFilter.shift]
+        : resolveTeacherAllowedShifts(teacher.shift);
 
     const students = await prisma.student.findMany({
         where: {
             departmentId: subjectAssignment.departmentId,
             semesterId: subjectAssignment.semesterId,
+            shift: { in: allowedShifts },
             status: { notIn: INACTIVE_STUDENT_STATUSES },
         },
         select: {
@@ -409,6 +452,7 @@ const getClassStudents = async (userId: string, subjectAssignmentId: string) => 
             session: true,
             batch: true,
             phone: true,
+            shift: true,
             status: true,
             user: {
                 select: {
@@ -439,19 +483,25 @@ const getClassStudents = async (userId: string, subjectAssignmentId: string) => 
 const getAttendanceSheet = async (
     userId: string,
     subjectAssignmentId: string,
-    date: string
+    date: string,
+    requestedShift?: Shift
 ) => {
     const teacher = await resolveTeacherProfile(userId);
     const subjectAssignment = await assertTeacherAssignedToClass(
         teacher.id,
         subjectAssignmentId
     );
+    const shiftFilter = resolveTeacherQueryShiftFilter(teacher.shift, requestedShift);
+    const allowedShifts = shiftFilter.shift
+        ? [shiftFilter.shift]
+        : resolveTeacherAllowedShifts(teacher.shift);
 
     const [students, existingRecords, historyRaw] = await Promise.all([
         prisma.student.findMany({
             where: {
                 departmentId: subjectAssignment.departmentId,
                 semesterId: subjectAssignment.semesterId,
+                shift: { in: allowedShifts },
                 status: { notIn: INACTIVE_STUDENT_STATUSES },
             },
             select: {
@@ -460,6 +510,7 @@ const getAttendanceSheet = async (
                 roll: true,
                 registrationNo: true,
                 session: true,
+                shift: true,
                 status: true,
             },
             orderBy: [{ roll: "asc" }, { name: "asc" }],
@@ -467,6 +518,7 @@ const getAttendanceSheet = async (
         prisma.attendanceRecord.findMany({
             where: {
                 subjectAssignmentId,
+                shift: { in: allowedShifts },
                 date,
             },
         }),
@@ -475,6 +527,7 @@ const getAttendanceSheet = async (
             where: {
                 teacherId: teacher.id,
                 subjectAssignmentId,
+                shift: { in: allowedShifts },
             },
             _count: { _all: true },
             orderBy: { date: "desc" },
@@ -525,14 +578,30 @@ const saveAttendance = async (
     const teacher = await resolveTeacherProfile(userId);
     await assertTeacherAssignedToClass(teacher.id, payload.subjectAssignmentId);
 
+    const studentIds = payload.records.map((r) => r.studentId);
+    const students = await prisma.student.findMany({
+        where: { id: { in: studentIds } },
+        select: { id: true, shift: true },
+    });
+    const studentShiftMap = new Map(students.map((s) => [s.id, s.shift]));
+
+    for (const s of students) {
+        assertTeacherShiftAccess(
+            teacher.shift,
+            s.shift,
+            "mark attendance for students in another shift"
+        );
+    }
+
     const currentSession = await prisma.academicSession.findFirst({
         where: { isCurrent: true },
         select: { id: true },
     });
 
     await prisma.$transaction(
-        payload.records.map((rec) =>
-            prisma.attendanceRecord.upsert({
+        payload.records.map((rec) => {
+            const studentShift = studentShiftMap.get(rec.studentId) ?? Shift.MORNING;
+            return prisma.attendanceRecord.upsert({
                 where: {
                     studentId_subjectAssignmentId_date: {
                         studentId: rec.studentId,
@@ -542,6 +611,7 @@ const saveAttendance = async (
                 },
                 update: {
                     status: rec.status,
+                    shift: studentShift,
                     remarks: rec.remarks ?? null,
                     teacherId: teacher.id,
                     academicSessionId: currentSession?.id ?? null,
@@ -552,11 +622,12 @@ const saveAttendance = async (
                     teacherId: teacher.id,
                     academicSessionId: currentSession?.id ?? null,
                     date: payload.date,
+                    shift: studentShift,
                     status: rec.status,
                     remarks: rec.remarks ?? null,
                 },
-            })
-        )
+            });
+        })
     );
 
     return {

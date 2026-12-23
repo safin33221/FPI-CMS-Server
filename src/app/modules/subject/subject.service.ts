@@ -1,6 +1,8 @@
+import { Shift } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import httpCode from "../../utils/httpStatus.js";
+import { assertTeacherShiftAccess } from "../../utils/timeAndShift.js";
 const createSubjects = async (
     payload: any,
     userId: string
@@ -218,6 +220,7 @@ const assignTeacher = async (
         subjectAssignmentId?: string;
         academicSessionId?: string;
         sessionId?: string;
+        shift?: Shift;
     },
     currentUser: { id: string; role: string }
 ) => {
@@ -227,6 +230,15 @@ const assignTeacher = async (
             "teacherId is required"
         );
     }
+
+    if (payload.shift !== Shift.MORNING && payload.shift !== Shift.DAY) {
+        throw new AppError(
+            httpCode.BAD_REQUEST,
+            "shift (MORNING or DAY) is required when assigning a teacher to a subject"
+        );
+    }
+
+    const shift = payload.shift;
 
     const teacherId = payload.teacherId;
     const subjectAssignmentId =
@@ -303,6 +315,7 @@ const assignTeacher = async (
             select: {
                 id: true,
                 departmentId: true,
+                shift: true,
             },
         });
 
@@ -312,6 +325,8 @@ const assignTeacher = async (
                 "Teacher not found"
             );
         }
+
+    assertTeacherShiftAccess(teacher.shift, shift, "be assigned to a subject in another shift");
 
     if (teacher.departmentId !== subjectAssignment.departmentId) {
             throw new AppError(
@@ -338,6 +353,7 @@ const assignTeacher = async (
     await prisma.teachingAssignment.updateMany({
         where: {
             subjectAssignmentId: subjectAssignment.id,
+            shift,
             teacherId: { not: teacher.id },
             isActive: true,
         },
@@ -346,9 +362,10 @@ const assignTeacher = async (
 
     return prisma.teachingAssignment.upsert({
         where: {
-            teacherId_subjectAssignmentId: {
+            teacherId_subjectAssignmentId_shift: {
                 teacherId: teacher.id,
                 subjectAssignmentId: subjectAssignment.id,
+                shift,
             },
         },
         update: {
@@ -358,6 +375,7 @@ const assignTeacher = async (
         create: {
             teacherId: teacher.id,
             subjectAssignmentId: subjectAssignment.id,
+            shift,
             academicSessionId: academicSessionId ?? null,
         },
         include: {

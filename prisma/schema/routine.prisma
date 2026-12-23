@@ -14,6 +14,7 @@ model ClassRoutine {
   academicSession AcademicSession @relation(fields: [academicSessionId], references: [id])
 
   day Weekday
+  shift Shift @default(MORNING)
   startTime String
   endTime String
   isActive Boolean @default(true)
@@ -24,4 +25,6 @@ model ClassRoutine {
   @@index([academicSessionId, day, startTime, endTime])
   @@index([teacherId, academicSessionId, day])
   @@index([roomId, academicSessionId, day])
+  @@index([subjectAssignmentId, shift, day])
+  @@index([teacherId, shift, day])
 }

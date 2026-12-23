@@ -238,9 +238,10 @@ export const seedRoutines = async () => {
     for (const ta of teachingAssignmentPairs.values()) {
         await prisma.teachingAssignment.upsert({
             where: {
-                teacherId_subjectAssignmentId: {
+                teacherId_subjectAssignmentId_shift: {
                     teacherId: ta.teacherId,
                     subjectAssignmentId: ta.subjectAssignmentId,
+                    shift: "MORNING",
                 },
             },
             update: {
@@ -250,6 +251,7 @@ export const seedRoutines = async () => {
             create: {
                 teacherId: ta.teacherId,
                 subjectAssignmentId: ta.subjectAssignmentId,
+                shift: "MORNING",
                 academicSessionId: currentSession.id,
                 isActive: true,
             },

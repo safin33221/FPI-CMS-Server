@@ -6,7 +6,7 @@ import bcrypt from "bcrypt";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import httpCode from "../../utils/httpStatus.js";
-import { Role } from "@prisma/client";
+import { Role, Shift, TeacherShift } from "@prisma/client";
 
 const STAFF_ROLES: Role[] = [
     "ADMIN",
@@ -125,6 +125,16 @@ export const createStaff = async (payload: any) => {
                 payload.role ===
                 "DEPARTMENT_HEAD"
             ) {
+                const rawShift = typeof payload.shift === "string" ? payload.shift.toUpperCase() : undefined;
+                const teacherShift: TeacherShift =
+                    rawShift === "MORNING" || rawShift === "DAY" || rawShift === "BOTH"
+                        ? (rawShift as TeacherShift)
+                        : payload.primaryShift === "MORNING" || payload.primaryShift === "DAY"
+                            ? (payload.primaryShift as TeacherShift)
+                            : TeacherShift.BOTH;
+                const primaryShift: Shift | null =
+                    teacherShift === TeacherShift.BOTH ? null : (teacherShift as Shift);
+
                 await tx.teacher.create({
                     data: {
                         userId: user.id,
@@ -135,6 +145,9 @@ export const createStaff = async (payload: any) => {
 
                         qualification:
                             payload.qualification,
+
+                        shift: teacherShift,
+                        primaryShift,
 
                         joiningDate:
                             payload.joiningDate
@@ -272,7 +285,7 @@ const getSingleStaff = async (
 const updateTeacherShift = async (
     actor: { id: string; role: string },
     teacherId: string,
-    primaryShift: "MORNING" | "DAY" | null
+    shift: TeacherShift
 ) => {
     const teacher = await prisma.teacher.findUnique({
         where: { id: teacherId },
@@ -300,10 +313,13 @@ const updateTeacherShift = async (
         }
     }
 
+    const primaryShift: Shift | null =
+        shift === TeacherShift.BOTH ? null : (shift as Shift);
+
     return prisma.teacher.update({
         where: { id: teacherId },
-        data: { primaryShift },
-        select: { id: true, primaryShift: true },
+        data: { shift, primaryShift },
+        select: { id: true, shift: true, primaryShift: true },
     });
 };
 

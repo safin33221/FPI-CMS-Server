@@ -1,14 +1,21 @@
 import type { NextFunction, Request, Response } from "express";
-import { ExamType } from "@prisma/client";
+import { ExamType, Shift } from "@prisma/client";
 import catchAsync from "../../utils/catchAsync.js";
 import sendResponse from "../../utils/sendResponse.js";
 import httpCode from "../../utils/httpStatus.js";
 import AppError from "../../error/AppError.js";
 import { teacherDashboardService } from "./teacherDashboard.service.js";
 
+const parseShiftQuery = (raw: unknown): Shift | undefined => {
+    if (typeof raw !== "string") return undefined;
+    const upper = raw.toUpperCase();
+    return upper === Shift.MORNING || upper === Shift.DAY ? (upper as Shift) : undefined;
+};
+
 const getOverview = catchAsync(
     async (req: Request, res: Response, _next: NextFunction) => {
-        const result = await teacherDashboardService.getTeacherOverview(req.user.id);
+        const shift = parseShiftQuery(req.query.shift);
+        const result = await teacherDashboardService.getTeacherOverview(req.user.id, shift);
         sendResponse(res, {
             status: httpCode.OK,
             success: true,
@@ -20,7 +27,8 @@ const getOverview = catchAsync(
 
 const getClasses = catchAsync(
     async (req: Request, res: Response, _next: NextFunction) => {
-        const result = await teacherDashboardService.getTeacherClasses(req.user.id);
+        const shift = parseShiftQuery(req.query.shift);
+        const result = await teacherDashboardService.getTeacherClasses(req.user.id, shift);
         sendResponse(res, {
             status: httpCode.OK,
             success: true,
@@ -33,9 +41,11 @@ const getClasses = catchAsync(
 const getClassStudents = catchAsync(
     async (req: Request, res: Response, _next: NextFunction) => {
         const subjectAssignmentId = req.params.subjectAssignmentId as string;
+        const shift = parseShiftQuery(req.query.shift);
         const result = await teacherDashboardService.getClassStudents(
             req.user.id,
-            subjectAssignmentId
+            subjectAssignmentId,
+            shift
         );
         sendResponse(res, {
             status: httpCode.OK,
@@ -56,6 +66,7 @@ const getAttendanceSheet = catchAsync(
             typeof req.query.date === "string" && req.query.date
                 ? req.query.date
                 : new Date().toISOString().split("T")[0]!;
+        const shift = parseShiftQuery(req.query.shift);
 
         if (!subjectAssignmentId) {
             throw new AppError(
@@ -67,7 +78,8 @@ const getAttendanceSheet = catchAsync(
         const result = await teacherDashboardService.getAttendanceSheet(
             req.user.id,
             subjectAssignmentId,
-            date
+            date,
+            shift
         );
         sendResponse(res, {
             status: httpCode.OK,

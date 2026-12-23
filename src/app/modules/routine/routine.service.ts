@@ -4,7 +4,11 @@ import AppError from "../../error/AppError.js";
 import { recordAuditLog } from "../../utils/auditLog.js";
 import { getLeadershipScope } from "../../utils/departmentScope.js";
 import httpCode from "../../utils/httpStatus.js";
-import { filterRoutinesByStudentShift } from "../../utils/timeAndShift.js";
+import {
+    assertTeacherShiftAccess,
+    filterRoutinesByStudentShift,
+    resolveTeacherQueryShiftFilter,
+} from "../../utils/timeAndShift.js";
 
 type RoutinePayload = {
     subjectAssignmentId?: string;
@@ -12,6 +16,7 @@ type RoutinePayload = {
     roomId?: string;
     academicSessionId?: string;
     day?: Weekday;
+    shift?: Shift;
     startTime?: string;
     endTime?: string;
 };
@@ -53,12 +58,13 @@ const verifyPayload = (payload: RoutinePayload): ValidRoutinePayload => {
         !payload.teacherId ||
         !payload.roomId ||
         !payload.day ||
+        (payload.shift !== Shift.MORNING && payload.shift !== Shift.DAY) ||
         !isTime(payload.startTime) ||
         !isTime(payload.endTime)
     ) {
         throw new AppError(
             httpCode.BAD_REQUEST,
-            "Subject, teacher, room, day, start time and end time are required"
+            "Subject, teacher, room, day, shift (MORNING or DAY), start time and end time are required"
         );
     }
     if (payload.startTime >= payload.endTime) {
@@ -95,6 +101,7 @@ const assertNoConflict = async (payload: Required<RoutinePayload>) => {
                 {
                     subjectAssignmentId: payload.subjectAssignmentId,
                     academicSessionId: payload.academicSessionId,
+                    shift: payload.shift,
                 },
             ],
         },
@@ -212,29 +219,32 @@ const createRoutine = async (
         );
     }
 
+    assertTeacherShiftAccess(teacher.shift, payload.shift, "be assigned to a routine in another shift");
+
     if (
         allowedShifts &&
         allowedShifts.length === 1 &&
-        teacher.primaryShift &&
-        !allowedShifts.includes(teacher.primaryShift)
+        !allowedShifts.includes(payload.shift)
     ) {
         throw new AppError(
             httpCode.FORBIDDEN,
-            "Cannot create routine for a teacher from another shift"
+            "Cannot create routine for another shift"
         );
     }
 
-    // Auto-assign teacher to this subject if not already assigned (seamless workflow)
+    // Auto-assign teacher to this subject+shift if not already assigned (seamless workflow)
     await prisma.teachingAssignment.upsert({
         where: {
-            teacherId_subjectAssignmentId: {
+            teacherId_subjectAssignmentId_shift: {
                 teacherId: teacher.id,
                 subjectAssignmentId: assignment.id,
+                shift: payload.shift,
             },
         },
         create: {
             teacherId: teacher.id,
             subjectAssignmentId: assignment.id,
+            shift: payload.shift,
             academicSessionId: payload.academicSessionId,
             isActive: true,
         },
@@ -273,6 +283,7 @@ const getRoutines = async (
         semesterId?: string | undefined;
         departmentId?: string | undefined;
         day?: Weekday | undefined;
+        shift?: Shift | undefined;
     }
 ) => {
     const whereClause: Prisma.ClassRoutineWhereInput = { isActive: true };
@@ -291,6 +302,10 @@ const getRoutines = async (
             throw new AppError(httpCode.NOT_FOUND, "Teacher profile not found");
         }
         whereClause.teacherId = teacher.id;
+        const shiftFilter = resolveTeacherQueryShiftFilter(teacher.shift, filter.shift);
+        if (shiftFilter.shift) {
+            whereClause.shift = shiftFilter.shift;
+        }
     } else if (user.role === Role.STUDENT) {
         const student = await prisma.student.findUnique({
             where: { userId: user.id },
@@ -299,6 +314,7 @@ const getRoutines = async (
             throw new AppError(httpCode.NOT_FOUND, "Student profile not found");
         }
         studentShift = student.shift;
+        whereClause.shift = student.shift;
         whereClause.subjectAssignment = {
             departmentId: student.departmentId,
             semesterId: student.semesterId,
@@ -310,17 +326,20 @@ const getRoutines = async (
                 departmentId: scope.departmentId,
                 ...(filter.semesterId ? { semesterId: filter.semesterId } : {}),
             };
-            if (scope.allowedShifts.length === 1) {
-                whereClause.teacher = {
-                    OR: [
-                        { primaryShift: { in: scope.allowedShifts } },
-                        { primaryShift: null },
-                    ],
-                };
+            const allowedShift = scope.allowedShifts[0];
+            if (scope.allowedShifts.length === 1 && allowedShift) {
+                whereClause.shift = allowedShift;
+            } else if (filter.shift) {
+                whereClause.shift = filter.shift;
             }
+        } else if (filter.shift) {
+            whereClause.shift = filter.shift;
         }
     } else {
         // ADMIN or PRINCIPAL
+        if (filter.shift) {
+            whereClause.shift = filter.shift;
+        }
         if (filter.departmentId || filter.semesterId) {
             whereClause.subjectAssignment = {
                 ...(filter.departmentId ? { departmentId: filter.departmentId } : {}),

@@ -14,6 +14,7 @@ model AttendanceRecord {
   academicSession   AcademicSession? @relation(fields: [academicSessionId], references: [id])
 
   date      String
+  shift     Shift            @default(MORNING)
   status    AttendanceStatus @default(PRESENT)
   remarks   String?
   sessionId String?
@@ -33,6 +34,7 @@ model AttendanceRecord {
 
   @@unique([studentId, subjectAssignmentId, date])
   @@index([subjectAssignmentId, date])
+  @@index([subjectAssignmentId, shift, date])
   @@index([teacherId, date])
   @@index([sessionId, deviceHash])
 }
@@ -59,7 +61,7 @@ model AttendanceSession {
   academicSession   AcademicSession? @relation(fields: [academicSessionId], references: [id])
 
   date               String
-  shift              String?
+  shift              Shift                   @default(MORNING)
   status             AttendanceSessionStatus @default(ACTIVE)
   sessionSecret      String
   rotationSeconds    Int                     @default(15)
@@ -79,6 +81,7 @@ model AttendanceSession {
   auditLogs         AttendanceAuditLog[]
 
   @@index([subjectAssignmentId, date, status])
+  @@index([subjectAssignmentId, shift, date, status])
   @@index([teacherId, status])
 }
 

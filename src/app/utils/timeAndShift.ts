@@ -1,4 +1,6 @@
-import { Shift, Weekday } from "@prisma/client";
+import { Shift, TeacherShift, Weekday } from "@prisma/client";
+import AppError from "../error/AppError.js";
+import httpCode from "./httpStatus.js";
 
 export const DHAKA_TIMEZONE = "Asia/Dhaka";
 export const DAY_SHIFT_START_MINUTES = 13 * 60 + 15; // 13:15 (795 mins)
@@ -69,23 +71,62 @@ export function inferShiftFromStartTime(startTime: string): Shift | null {
 }
 
 /**
- * Filters routines for a student's shift using minute-based time classification.
- * Falls back to all designated routines for the student's department + semester
- * when no routines exist in the student's shift window (e.g., shared morning slots).
+ * Resolves the allowed Shift[] for a TeacherShift enum.
  */
-export function filterRoutinesByStudentShift<T extends { startTime: string }>(
+export function resolveTeacherAllowedShifts(teacherShift: TeacherShift): Shift[] {
+    if (teacherShift === TeacherShift.MORNING) return [Shift.MORNING];
+    if (teacherShift === TeacherShift.DAY) return [Shift.DAY];
+    return [Shift.MORNING, Shift.DAY];
+}
+
+/**
+ * Ensures a teacher is permitted to access or be assigned to the target shift.
+ * Throws 403 Forbidden if a single-shift teacher attempts cross-shift access.
+ */
+export function assertTeacherShiftAccess(
+    teacherShift: TeacherShift,
+    targetShift: Shift,
+    context = "access this shift"
+): void {
+    if (teacherShift === TeacherShift.BOTH) return;
+    if (teacherShift !== (targetShift as string)) {
+        throw new AppError(
+            httpCode.FORBIDDEN,
+            `Shift isolation violation: ${teacherShift} teacher cannot ${context} (${targetShift})`
+        );
+    }
+}
+
+/**
+ * Computes a Prisma `shift` filter for teacher-scoped queries.
+ * - Single-shift teachers: always hard-filtered to their shift (403 if requesting other shift).
+ * - BOTH-shift teachers: optional requestedShift filter, or undefined (returns both).
+ */
+export function resolveTeacherQueryShiftFilter(
+    teacherShift: TeacherShift,
+    requestedShift?: Shift
+): { shift?: Shift } {
+    if (requestedShift) {
+        assertTeacherShiftAccess(teacherShift, requestedShift, "query data for another shift");
+        return { shift: requestedShift };
+    }
+    if (teacherShift === TeacherShift.MORNING) return { shift: Shift.MORNING };
+    if (teacherShift === TeacherShift.DAY) return { shift: Shift.DAY };
+    return {};
+}
+
+/**
+ * Strictly filters routines by student's shift (using explicit `shift` field) and sorts by startTime.
+ */
+export function filterRoutinesByStudentShift<T extends { startTime: string; shift?: Shift }>(
     routines: T[],
     studentShift: Shift
 ): T[] {
-    if (routines.length === 0) return routines;
-
-    const shiftMatched = routines.filter(
-        (r) => inferShiftFromStartTime(r.startTime) === studentShift
+    const filtered = routines.filter((r) =>
+        r.shift ? r.shift === studentShift : inferShiftFromStartTime(r.startTime) === studentShift
     );
 
-    const result = shiftMatched.length > 0 ? shiftMatched : routines;
-
-    return [...result].sort((a, b) => {
+    return [...filtered].sort((a, b) => {
         const aMins = parseTimeToMinutes(a.startTime) ?? Number.MAX_SAFE_INTEGER;
         const bMins = parseTimeToMinutes(b.startTime) ?? Number.MAX_SAFE_INTEGER;
         return aMins - bMins;

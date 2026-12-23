@@ -128,7 +128,7 @@ const getStudentOverview = async (userId: string) => {
             include: {
                 subject: true,
                 teachingAssignments: {
-                    where: { isActive: true },
+                    where: { isActive: true, shift: student.shift },
                     include: {
                         teacher: {
                             include: {
@@ -145,6 +145,7 @@ const getStudentOverview = async (userId: string) => {
             : prisma.classRoutine.findMany({
                   where: {
                       isActive: true,
+                      shift: student.shift,
                       subjectAssignment: {
                           departmentId: student.departmentId,
                           semesterId: student.semesterId,
@@ -205,6 +206,7 @@ const getStudentOverview = async (userId: string) => {
             startTime: r.startTime,
             endTime: r.endTime,
             day: r.day,
+            shift: r.shift,
         }));
 
     const weeklyCoverage = WEEKDAY_ORDER.map((day) => ({
@@ -322,7 +324,7 @@ const getStudentSubjects = async (userId: string) => {
                 department: { select: { id: true, name: true, code: true } },
                 semester: { select: { id: true, name: true, number: true } },
                 teachingAssignments: {
-                    where: { isActive: true },
+                    where: { isActive: true, shift: student.shift },
                     include: {
                         teacher: {
                             include: {
@@ -336,6 +338,7 @@ const getStudentSubjects = async (userId: string) => {
                 routines: {
                     where: {
                         isActive: true,
+                        shift: student.shift,
                     },
                     include: { room: true },
                     orderBy: [{ day: "asc" }, { startTime: "asc" }],
@@ -395,6 +398,7 @@ const getStudentSubjects = async (userId: string) => {
                     : filterRoutinesByStudentShift(sa.routines, student.shift).map((r) => ({
                           id: r.id,
                           day: r.day,
+                          shift: r.shift,
                           startTime: r.startTime,
                           endTime: r.endTime,
                           roomCode: r.room.roomCode,

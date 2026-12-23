@@ -13,6 +13,7 @@ import AppError from "../../error/AppError.js";
 import { recordAuditLog } from "../../utils/auditLog.js";
 import { getLeadershipScope } from "../../utils/departmentScope.js";
 import httpCode from "../../utils/httpStatus.js";
+import { assertTeacherShiftAccess } from "../../utils/timeAndShift.js";
 import {
     INACTIVE_STUDENT_STATUSES,
     isReadOnlyStudentStatus,
@@ -40,7 +41,7 @@ const getOrCreateConfig = async () => {
 const resolveTeacher = async (userId: string) => {
     const teacher = await prisma.teacher.findUnique({
         where: { userId },
-        select: { id: true, user: { select: { name: true } } },
+        select: { id: true, shift: true, user: { select: { name: true } } },
     });
     if (!teacher) {
         throw new AppError(httpCode.NOT_FOUND, "Teacher profile not found");
@@ -52,12 +53,11 @@ const assertTeacherOwnsAssignment = async (
     teacherId: string,
     subjectAssignmentId: string
 ) => {
-    const assignment = await prisma.teachingAssignment.findUnique({
+    const assignment = await prisma.teachingAssignment.findFirst({
         where: {
-            teacherId_subjectAssignmentId: {
-                teacherId,
-                subjectAssignmentId,
-            },
+            teacherId,
+            subjectAssignmentId,
+            isActive: true,
         },
         include: {
             subjectAssignment: {
@@ -70,7 +70,7 @@ const assertTeacherOwnsAssignment = async (
         },
     });
 
-    if (!assignment || !assignment.isActive) {
+    if (!assignment) {
         throw new AppError(
             httpCode.FORBIDDEN,
             "You are not assigned to this class"
@@ -193,6 +193,16 @@ const startOrResumeSession = async (
         select: { id: true },
     });
 
+    const requestedShift = normalizeShiftValue(payload.shift);
+    const resolvedShift: Shift =
+        requestedShift ??
+        (teacher.shift === "DAY" ? Shift.DAY : Shift.MORNING);
+    assertTeacherShiftAccess(
+        teacher.shift,
+        resolvedShift,
+        "start an attendance session in another shift"
+    );
+
     // Resume an existing ACTIVE or PAUSED session for today's class if one exists
     let session = await prisma.attendanceSession.findFirst({
         where: {
@@ -200,7 +210,7 @@ const startOrResumeSession = async (
             subjectAssignmentId: payload.subjectAssignmentId,
             date: targetDate,
             isExtraClass,
-            ...(payload.shift ? { shift: payload.shift } : {}),
+            shift: resolvedShift,
             status: {
                 in: [AttendanceSessionStatus.ACTIVE, AttendanceSessionStatus.PAUSED],
             },
@@ -245,7 +255,7 @@ const startOrResumeSession = async (
                 periodCount,
                 academicSessionId: currentAcademicSession?.id ?? null,
                 date: targetDate,
-                shift: payload.shift ?? null,
+                shift: resolvedShift,
                 status: AttendanceSessionStatus.ACTIVE,
                 sessionSecret: generateSessionSecret(),
                 rotationSeconds: config.qrRotationSeconds,
@@ -976,10 +986,11 @@ const getStudentActiveSessions = async (userId: string) => {
     }
 
     const today = getDhakaDateString();
-    const rawSessions = await prisma.attendanceSession.findMany({
+    const sessions = await prisma.attendanceSession.findMany({
         where: {
             status: AttendanceSessionStatus.ACTIVE,
             date: today,
+            shift: student.shift,
             subjectAssignment: {
                 departmentId: student.departmentId,
                 semesterId: student.semesterId,
@@ -998,11 +1009,6 @@ const getStudentActiveSessions = async (userId: string) => {
             },
         },
         orderBy: { startedAt: "desc" },
-    });
-
-    const sessions = rawSessions.filter((s) => {
-        const sessionShift = normalizeShiftValue(s.shift);
-        return !sessionShift || sessionShift === student.shift;
     });
 
     if (sessions.length === 0) return [];
