@@ -1,7 +1,6 @@
 import {
     AttendanceSessionStatus,
     AttendanceStatus,
-    Shift,
     StudentStatus,
     Weekday,
 } from "@prisma/client";
@@ -9,16 +8,10 @@ import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import httpCode from "../../utils/httpStatus.js";
 import { isReadOnlyStudentStatus } from "../../utils/studentStatus.js";
-
-const WEEKDAY_BY_JS_DAY: Weekday[] = [
-    Weekday.SUNDAY,
-    Weekday.MONDAY,
-    Weekday.TUESDAY,
-    Weekday.WEDNESDAY,
-    Weekday.THURSDAY,
-    Weekday.FRIDAY,
-    Weekday.SATURDAY,
-];
+import {
+    filterRoutinesByStudentShift,
+    getDhakaWeekday,
+} from "../../utils/timeAndShift.js";
 
 const WEEKDAY_ORDER: Weekday[] = [
     Weekday.SATURDAY,
@@ -60,9 +53,6 @@ const resolveStudentProfile = async (userId: string) => {
 
     return student;
 };
-
-const getShiftTimeFilter = (shift: Shift) =>
-    shift === Shift.DAY ? { gte: "13:15" } : { lt: "13:15" };
 
 const filterEligibleAttendanceRecords = <
     T extends {
@@ -128,7 +118,7 @@ const getStudentOverview = async (userId: string) => {
         select: { id: true, name: true, startDate: true, endDate: true, isCurrent: true },
     });
 
-    const [subjectAssignments, routines, attendanceRecords, studentMarks] = await Promise.all([
+    const [subjectAssignments, rawRoutines, attendanceRecords, studentMarks] = await Promise.all([
         prisma.subjectAssignment.findMany({
             where: {
                 departmentId: student.departmentId,
@@ -155,7 +145,6 @@ const getStudentOverview = async (userId: string) => {
             : prisma.classRoutine.findMany({
                   where: {
                       isActive: true,
-                      startTime: getShiftTimeFilter(student.shift),
                       subjectAssignment: {
                           departmentId: student.departmentId,
                           semesterId: student.semesterId,
@@ -202,7 +191,8 @@ const getStudentOverview = async (userId: string) => {
         }),
     ]);
 
-    const todayWeekday = WEEKDAY_BY_JS_DAY[new Date().getDay()] ?? Weekday.SATURDAY;
+    const routines = filterRoutinesByStudentShift(rawRoutines, student.shift);
+    const todayWeekday = getDhakaWeekday();
     const todaysClasses = routines
         .filter((r) => r.day === todayWeekday)
         .map((r) => ({
@@ -346,7 +336,6 @@ const getStudentSubjects = async (userId: string) => {
                 routines: {
                     where: {
                         isActive: true,
-                        startTime: getShiftTimeFilter(student.shift),
                     },
                     include: { room: true },
                     orderBy: [{ day: "asc" }, { startTime: "asc" }],
@@ -403,7 +392,7 @@ const getStudentSubjects = async (userId: string) => {
             routines:
                 student.semester.number === 8
                     ? []
-                    : sa.routines.map((r) => ({
+                    : filterRoutinesByStudentShift(sa.routines, student.shift).map((r) => ({
                           id: r.id,
                           day: r.day,
                           startTime: r.startTime,

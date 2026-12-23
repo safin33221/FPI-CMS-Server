@@ -1,9 +1,10 @@
-import { Prisma, Role, SystemAuditAction, Weekday } from "@prisma/client";
+import { Prisma, Role, Shift, SystemAuditAction, Weekday } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import { recordAuditLog } from "../../utils/auditLog.js";
 import { getLeadershipScope } from "../../utils/departmentScope.js";
 import httpCode from "../../utils/httpStatus.js";
+import { filterRoutinesByStudentShift } from "../../utils/timeAndShift.js";
 
 type RoutinePayload = {
     subjectAssignmentId?: string;
@@ -280,6 +281,8 @@ const getRoutines = async (
         whereClause.day = filter.day;
     }
 
+    let studentShift: Shift | null = null;
+
     if (user.role === Role.TEACHER) {
         const teacher = await prisma.teacher.findUnique({
             where: { userId: user.id },
@@ -295,6 +298,7 @@ const getRoutines = async (
         if (!student) {
             throw new AppError(httpCode.NOT_FOUND, "Student profile not found");
         }
+        studentShift = student.shift;
         whereClause.subjectAssignment = {
             departmentId: student.departmentId,
             semesterId: student.semesterId,
@@ -325,11 +329,17 @@ const getRoutines = async (
         }
     }
 
-    return prisma.classRoutine.findMany({
+    const routines = await prisma.classRoutine.findMany({
         where: whereClause,
         include: routineInclude,
         orderBy: [{ day: "asc" }, { startTime: "asc" }],
     });
+
+    if (studentShift) {
+        return filterRoutinesByStudentShift(routines, studentShift);
+    }
+
+    return routines;
 };
 
 const deleteRoutine = async (

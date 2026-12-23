@@ -3,16 +3,7 @@ import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import httpCode from "../../utils/httpStatus.js";
 import { INACTIVE_STUDENT_STATUSES } from "../../utils/studentStatus.js";
-
-const WEEKDAY_BY_JS_DAY: Weekday[] = [
-    Weekday.SUNDAY,
-    Weekday.MONDAY,
-    Weekday.TUESDAY,
-    Weekday.WEDNESDAY,
-    Weekday.THURSDAY,
-    Weekday.FRIDAY,
-    Weekday.SATURDAY,
-];
+import { getDhakaWeekday } from "../../utils/timeAndShift.js";
 
 const WEEKDAY_ORDER: Weekday[] = [
     Weekday.SATURDAY,
@@ -226,7 +217,7 @@ const getTeacherOverview = async (userId: string) => {
         totalStudents += count;
     }
 
-    const todayWeekday = WEEKDAY_BY_JS_DAY[new Date().getDay()];
+    const todayWeekday = getDhakaWeekday();
     const todaysClasses = routines
         .filter((r) => r.day === todayWeekday)
         .sort((a, b) => a.startTime.localeCompare(b.startTime))
