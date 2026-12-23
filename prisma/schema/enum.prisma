@@ -53,3 +53,25 @@ enum ExamType {
   PRACTICAL
   ASSIGNMENT
 }
+
+enum AttendanceSessionStatus {
+  ACTIVE
+  PAUSED
+  ENDED
+}
+
+enum AttendanceMethod {
+  MANUAL
+  QR
+}
+
+enum AttendanceAuditReason {
+  EXPIRED_TOKEN
+  INVALID_SIGNATURE
+  DEVICE_COLLISION
+  DEVICE_MISMATCH
+  OUT_OF_RANGE
+  NOT_ENROLLED
+  SESSION_INACTIVE
+  DUPLICATE_SCAN
+}

@@ -38,6 +38,7 @@ model SubjectAssignment {
   teachingAssignments TeachingAssignment[]
   routines            ClassRoutine[]
   attendanceRecords   AttendanceRecord[]
+  attendanceSessions  AttendanceSession[]
   studentMarks        StudentMark[]
 
   createdAt DateTime @default(now())

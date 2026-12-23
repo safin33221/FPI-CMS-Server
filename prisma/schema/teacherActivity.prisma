@@ -13,9 +13,16 @@ model AttendanceRecord {
   academicSessionId String?
   academicSession   AcademicSession? @relation(fields: [academicSessionId], references: [id])
 
-  date    String
-  status  AttendanceStatus @default(PRESENT)
-  remarks String?
+  date      String
+  status    AttendanceStatus @default(PRESENT)
+  remarks   String?
+  sessionId String?
+  session   AttendanceSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  markedVia AttendanceMethod @default(MANUAL)
+  deviceHash String?
+  scannedAt DateTime?
+  latitude  Float?
+  longitude Float?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -23,6 +30,73 @@ model AttendanceRecord {
   @@unique([studentId, subjectAssignmentId, date])
   @@index([subjectAssignmentId, date])
   @@index([teacherId, date])
+  @@index([sessionId, deviceHash])
+}
+
+model AttendanceSession {
+  id String @id @default(uuid())
+
+  subjectAssignmentId String
+  subjectAssignment   SubjectAssignment @relation(fields: [subjectAssignmentId], references: [id], onDelete: Cascade)
+
+  teacherId String
+  teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  academicSessionId String?
+  academicSession   AcademicSession? @relation(fields: [academicSessionId], references: [id])
+
+  date             String
+  shift            String?
+  status           AttendanceSessionStatus @default(ACTIVE)
+  sessionSecret    String
+  rotationSeconds  Int                     @default(7)
+  graceSeconds     Int                     @default(3)
+  geofenceRequired Boolean                 @default(false)
+
+  startedAt DateTime  @default(now())
+  pausedAt  DateTime?
+  endedAt   DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  attendanceRecords AttendanceRecord[]
+  auditLogs         AttendanceAuditLog[]
+
+  @@index([subjectAssignmentId, date, status])
+  @@index([teacherId, status])
+}
+
+model AttendanceAuditLog {
+  id String @id @default(uuid())
+
+  sessionId String?
+  session   AttendanceSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  studentId String?
+  student   Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
+
+  userId     String?
+  deviceHash String?
+  reason     AttendanceAuditReason
+  metadata   Json?
+  ipAddress  String?
+
+  createdAt DateTime @default(now())
+
+  @@index([sessionId, createdAt])
+  @@index([studentId, createdAt])
+}
+
+model AttendanceConfig {
+  id                   String   @id @default("default")
+  campusLatitude       Float    @default(23.0159)
+  campusLongitude      Float    @default(91.3976)
+  geofenceRadiusMeters Int      @default(200)
+  geofenceEnabled      Boolean  @default(false)
+  strictDeviceBinding  Boolean  @default(false)
+  qrRotationSeconds    Int      @default(7)
+  graceWindowSeconds   Int      @default(3)
+  updatedAt            DateTime @updatedAt
 }
 
 model StudentMark {

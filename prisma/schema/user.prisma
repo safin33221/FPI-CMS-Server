@@ -45,11 +45,14 @@ model Student {
     semesterId     String
     semester       Semester      @relation(fields: [semesterId], references: [id])
 
-    createdAt         DateTime           @default(now())
-    updatedAt         DateTime           @updatedAt
-    admission         Admission?
-    attendanceRecords AttendanceRecord[]
-    studentMarks      StudentMark[]
+    createdAt           DateTime             @default(now())
+    updatedAt           DateTime             @updatedAt
+    boundDeviceHash     String?
+    deviceBoundAt       DateTime?
+    admission           Admission?
+    attendanceRecords   AttendanceRecord[]
+    attendanceAuditLogs AttendanceAuditLog[]
+    studentMarks        StudentMark[]
 }
 
 model Teacher {
@@ -73,5 +76,6 @@ model Teacher {
     teachingAssignments TeachingAssignment[]
     routines            ClassRoutine[]
     attendanceRecords   AttendanceRecord[]
+    attendanceSessions  AttendanceSession[]
     studentMarks        StudentMark[]
 }

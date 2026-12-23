@@ -17,6 +17,7 @@ import { DepartmentHeadDashboardRoutes } from "../modules/departmentHeadDashboar
 import { RegistrarDashboardRoutes } from "../modules/registrarDashboard/registrarDashboard.route.js";
 import { TeacherDashboardRoutes } from "../modules/teacherDashboard/teacherDashboard.route.js";
 import { StudentDashboardRoutes } from "../modules/studentDashboard/studentDashboard.route.js";
+import { AttendanceRoutes } from "../modules/attendance/attendance.route.js";
 
 const router: Router = express.Router();
 
@@ -92,6 +93,10 @@ const modulesRoutes = [
     {
         path: "/student-dashboard",
         route: StudentDashboardRoutes
+    },
+    {
+        path: "/attendance",
+        route: AttendanceRoutes
     },
 ]
 
