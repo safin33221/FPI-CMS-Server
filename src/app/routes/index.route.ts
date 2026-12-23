@@ -15,6 +15,8 @@ import { AcademicSessionRoutes } from "../modules/academicSession/academicSessio
 import { AdminDashboardRoutes } from "../modules/adminDashboard/adminDashboard.route.js";
 import { DepartmentHeadDashboardRoutes } from "../modules/departmentHeadDashboard/departmentHeadDashboard.route.js";
 import { RegistrarDashboardRoutes } from "../modules/registrarDashboard/registrarDashboard.route.js";
+import { TeacherDashboardRoutes } from "../modules/teacherDashboard/teacherDashboard.route.js";
+import { StudentDashboardRoutes } from "../modules/studentDashboard/studentDashboard.route.js";
 
 const router: Router = express.Router();
 
@@ -82,6 +84,14 @@ const modulesRoutes = [
     {
         path: "/registrar-dashboard",
         route: RegistrarDashboardRoutes
+    },
+    {
+        path: "/teacher-dashboard",
+        route: TeacherDashboardRoutes
+    },
+    {
+        path: "/student-dashboard",
+        route: StudentDashboardRoutes
     },
 ]
 

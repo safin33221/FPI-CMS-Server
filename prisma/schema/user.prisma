@@ -45,9 +45,11 @@ model Student {
     semesterId     String
     semester       Semester      @relation(fields: [semesterId], references: [id])
 
-    createdAt DateTime   @default(now())
-    updatedAt DateTime   @updatedAt
-    admission Admission?
+    createdAt         DateTime           @default(now())
+    updatedAt         DateTime           @updatedAt
+    admission         Admission?
+    attendanceRecords AttendanceRecord[]
+    studentMarks      StudentMark[]
 }
 
 model Teacher {
@@ -70,4 +72,6 @@ model Teacher {
     headedDepartment    Department?          @relation("DepartmentHead")
     teachingAssignments TeachingAssignment[]
     routines            ClassRoutine[]
+    attendanceRecords   AttendanceRecord[]
+    studentMarks        StudentMark[]
 }

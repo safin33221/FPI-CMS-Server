@@ -39,3 +39,17 @@ enum Weekday {
   THURSDAY
   FRIDAY
 }
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+}
+
+enum ExamType {
+  CLASS_TEST
+  MID_TERM
+  FINAL
+  PRACTICAL
+  ASSIGNMENT
+}

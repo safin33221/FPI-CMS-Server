@@ -37,6 +37,8 @@ model SubjectAssignment {
   isActive            Boolean              @default(true)
   teachingAssignments TeachingAssignment[]
   routines            ClassRoutine[]
+  attendanceRecords   AttendanceRecord[]
+  studentMarks        StudentMark[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
