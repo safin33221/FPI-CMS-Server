@@ -12,6 +12,9 @@ import { AdmissionRoute } from "../modules/admisson/admission.route.js";
 import { RoomRoutes } from "../modules/room/room.route.js";
 import { RoutineRoutes } from "../modules/routine/routine.route.js";
 import { AcademicSessionRoutes } from "../modules/academicSession/academicSession.route.js";
+import { AdminDashboardRoutes } from "../modules/adminDashboard/adminDashboard.route.js";
+import { DepartmentHeadDashboardRoutes } from "../modules/departmentHeadDashboard/departmentHeadDashboard.route.js";
+import { RegistrarDashboardRoutes } from "../modules/registrarDashboard/registrarDashboard.route.js";
 
 const router: Router = express.Router();
 
@@ -67,6 +70,18 @@ const modulesRoutes = [
     {
         path: "/academic-sessions",
         route: AcademicSessionRoutes
+    },
+    {
+        path: "/admin-dashboard",
+        route: AdminDashboardRoutes
+    },
+    {
+        path: "/department-head-dashboard",
+        route: DepartmentHeadDashboardRoutes
+    },
+    {
+        path: "/registrar-dashboard",
+        route: RegistrarDashboardRoutes
     },
 ]
 
