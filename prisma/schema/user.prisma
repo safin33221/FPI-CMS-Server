@@ -25,6 +25,10 @@ model User {
     updatedAt    DateTime    @updatedAt
     admissions   Admission[] @relation("AdmissionConfirmedBy")
     systemAuditLogs SystemAuditLog[]
+    createdResultBatches   ResultBatch[]       @relation("ResultBatchCreatedBy")
+    publishedResultBatches ResultBatch[]       @relation("ResultBatchPublishedBy")
+    updatedSemesterResults SemesterResult[]    @relation("SemesterResultUpdatedBy")
+    resultRevisionLogs     ResultRevisionLog[] @relation("ResultRevisionChangedBy")
 }
 
 model Student {
@@ -41,6 +45,9 @@ model Student {
     dob            DateTime?
     status         StudentStatus @default(PENDING_ACTIVATION)
     shift          Shift         @default(MORNING)
+    regulation     BtebRegulation @default(REGULATION_2022)
+    isIrregular    Boolean       @default(false)
+    currentCgpa    Float?
     isTransferredIn Boolean      @default(false)
     joinedSemester Int           @default(1)
     transferDate   DateTime?
@@ -59,6 +66,8 @@ model Student {
     attendanceRecords   AttendanceRecord[]
     attendanceAuditLogs AttendanceAuditLog[]
     studentMarks        StudentMark[]
+    semesterResults     SemesterResult[]
+    referredBacklogs    ReferredBacklog[]
 
     @@index([departmentId, semesterId, shift])
 }

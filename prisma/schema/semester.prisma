@@ -11,4 +11,7 @@ model Semester {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @default(now()) @updatedAt
   sections  Section[]
+  resultBatches    ResultBatch[]
+  semesterResults  SemesterResult[]
+  referredBacklogs ReferredBacklog[]
 }

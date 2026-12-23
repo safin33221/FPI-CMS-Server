@@ -20,6 +20,7 @@ import { StudentDashboardRoutes } from "../modules/studentDashboard/studentDashb
 import { AttendanceRoutes } from "../modules/attendance/attendance.route.js";
 import { AuditLogRoutes } from "../modules/auditLog/auditLog.route.js";
 import { ExecutiveDashboardRoutes } from "../modules/executiveDashboard/executiveDashboard.route.js";
+import { ResultRoutes } from "../modules/result/result.route.js";
 
 const router: Router = express.Router();
 
@@ -107,6 +108,10 @@ const modulesRoutes = [
     {
         path: "/executive-dashboard",
         route: ExecutiveDashboardRoutes
+    },
+    {
+        path: "/results",
+        route: ResultRoutes
     },
 ]
 

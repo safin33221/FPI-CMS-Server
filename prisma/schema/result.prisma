@@ -1,0 +1,124 @@
+model ResultBatch {
+  id String @id @default(uuid())
+
+  academicSessionId String
+  academicSession   AcademicSession @relation(fields: [academicSessionId], references: [id])
+
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id])
+
+  semesterId String
+  semester   Semester @relation(fields: [semesterId], references: [id])
+
+  regulation    BtebRegulation      @default(REGULATION_2022)
+  examName      String
+  publishStatus ResultPublishStatus @default(DRAFT)
+
+  publishedById String?
+  publishedBy   User?     @relation("ResultBatchPublishedBy", fields: [publishedById], references: [id])
+  publishedAt   DateTime?
+
+  createdById String
+  createdBy   User   @relation("ResultBatchCreatedBy", fields: [createdById], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  semesterResults SemesterResult[]
+  clearedBacklogs ReferredBacklog[] @relation("ClearedInBatch")
+
+  @@index([academicSessionId, departmentId, semesterId])
+  @@index([publishStatus])
+}
+
+model SemesterResult {
+  id String @id @default(uuid())
+
+  batchId String
+  batch   ResultBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  studentId String
+  student   Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  semesterId String
+  semester   Semester @relation(fields: [semesterId], references: [id])
+
+  academicSessionId String?
+  academicSession   AcademicSession? @relation(fields: [academicSessionId], references: [id])
+
+  rollSnapshot String
+  status       ResultStatus
+  gpa          Float?
+
+  totalSubjects    Int               @default(0)
+  passedSubjects   Int               @default(0)
+  referredCount    Int               @default(0)
+  promotionOutcome PromotionOutcome?
+  rawRemark        String?
+
+  revision            Int     @default(1)
+  isReScrutinyUpdated Boolean @default(false)
+
+  updatedById String?
+  updatedBy   User?   @relation("SemesterResultUpdatedBy", fields: [updatedById], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  referredBacklogs ReferredBacklog[]
+  revisionLogs     ResultRevisionLog[]
+
+  @@unique([studentId, semesterId, batchId])
+  @@index([batchId, status])
+  @@index([studentId, semesterId])
+}
+
+model ReferredBacklog {
+  id String @id @default(uuid())
+
+  studentId String
+  student   Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  semesterId String
+  semester   Semester @relation(fields: [semesterId], references: [id])
+
+  semesterResultId String
+  semesterResult   SemesterResult @relation(fields: [semesterResultId], references: [id], onDelete: Cascade)
+
+  subjectCode  String
+  subjectName  String?
+  failType     BacklogFailType
+  status       BacklogStatus   @default(PENDING)
+  attemptCount Int             @default(1)
+
+  clearedAt        DateTime?
+  clearedInBatchId String?
+  clearedInBatch   ResultBatch? @relation("ClearedInBatch", fields: [clearedInBatchId], references: [id])
+  clearedRemark    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([studentId, semesterId, subjectCode])
+  @@index([studentId, status])
+}
+
+model ResultRevisionLog {
+  id String @id @default(uuid())
+
+  semesterResultId String
+  semesterResult   SemesterResult @relation(fields: [semesterResultId], references: [id], onDelete: Cascade)
+
+  previousStatus ResultStatus
+  newStatus      ResultStatus
+  previousGpa    Float?
+  newGpa         Float?
+  reason         String
+
+  changedById String
+  changedBy   User   @relation("ResultRevisionChangedBy", fields: [changedById], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([semesterResultId, createdAt])
+}

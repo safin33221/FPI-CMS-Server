@@ -18,4 +18,6 @@ model AcademicSession {
     attendanceRecords   AttendanceRecord[]
     attendanceSessions  AttendanceSession[]
     studentMarks        StudentMark[]
+    resultBatches       ResultBatch[]
+    semesterResults     SemesterResult[]
 }

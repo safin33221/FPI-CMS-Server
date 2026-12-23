@@ -17,4 +17,5 @@ model Department {
   subjectAssignments SubjectAssignment[]
   sections           Section[]
   subjects           Subject[]
+  resultBatches      ResultBatch[]
 }
