@@ -39,11 +39,11 @@ router.patch(
 
 router.get("/:id",
     authenticate,
-    authorize(Role.ADMIN, Role.REGISTRAR),
+    authorize(Role.ADMIN, Role.REGISTRAR, Role.DEPARTMENT_HEAD, Role.CHIEF_INSTRUCTOR),
     StudentController.getSingleStudent)
 router.get("/",
     authenticate,
-    authorize(Role.ADMIN, Role.REGISTRAR, Role.DEPARTMENT_HEAD),
+    authorize(Role.ADMIN, Role.REGISTRAR, Role.DEPARTMENT_HEAD, Role.CHIEF_INSTRUCTOR),
     StudentController.getAllStudent)
 
 

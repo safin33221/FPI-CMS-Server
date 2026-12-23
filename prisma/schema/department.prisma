@@ -9,8 +9,12 @@ model Department {
   students Student[]
   teachers Teacher[]
 
-  headId String?  @unique
-  head   Teacher? @relation("DepartmentHead", fields: [headId], references: [id])
+  headId      String?  @unique
+  head        Teacher? @relation("DepartmentHead", fields: [headId], references: [id])
+  morningCiId String?
+  morningCi   Teacher? @relation("MorningChiefInstructor", fields: [morningCiId], references: [id])
+  dayCiId     String?
+  dayCi       Teacher? @relation("DayChiefInstructor", fields: [dayCiId], references: [id])
 
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @default(now()) @updatedAt

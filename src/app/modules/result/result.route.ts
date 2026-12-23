@@ -14,6 +14,7 @@ const RESULT_READERS = [
     Role.PRINCIPAL,
     Role.VICE_PRINCIPAL,
     Role.DEPARTMENT_HEAD,
+    Role.CHIEF_INSTRUCTOR,
     Role.REGISTRAR,
 ];
 

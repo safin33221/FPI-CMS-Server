@@ -3,6 +3,7 @@ import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import { recordAuditLog } from "../../utils/auditLog.js";
 import httpCode from "../../utils/httpStatus.js";
+import { updateDepartmentLeadershipSchema } from "./department.validation.js";
 
 const createDepartment = async (
     payload: {
@@ -95,21 +96,50 @@ const createDepartment = async (
     return department;
 };
 
+const leadershipInclude = {
+    head: {
+        include: {
+            user: {
+                select: {
+                    id: true,
+                    name: true,
+                    email: true,
+                    role: true,
+                },
+            },
+        },
+    },
+    morningCi: {
+        include: {
+            user: {
+                select: {
+                    id: true,
+                    name: true,
+                    email: true,
+                    role: true,
+                },
+            },
+        },
+    },
+    dayCi: {
+        include: {
+            user: {
+                select: {
+                    id: true,
+                    name: true,
+                    email: true,
+                    role: true,
+                },
+            },
+        },
+    },
+};
+
 const getAllDepartment = async () => {
     const departments =
         await prisma.department.findMany({
             include: {
-                head: {
-                    include: {
-                        user: {
-                            select: {
-                                id: true,
-                                name: true,
-                                email: true,
-                            },
-                        },
-                    },
-                },
+                ...leadershipInclude,
                 _count: {
                     select: {
                         students: true,
@@ -134,12 +164,19 @@ const getSingleDepartment = async (
                 id: departmentId,
             },
             include: {
-                head: {
+                ...leadershipInclude,
+                teachers: {
                     include: {
-                        user: true,
+                        user: {
+                            select: {
+                                id: true,
+                                name: true,
+                                email: true,
+                                role: true,
+                            },
+                        },
                     },
                 },
-                teachers: true,
                 students: true,
             },
         });
@@ -277,10 +314,194 @@ const deleteDepartment = async (
     return null;
 };
 
+const PROTECTED_LEADERSHIP_ROLES = new Set<Role>([
+    Role.ADMIN,
+    Role.PRINCIPAL,
+    Role.VICE_PRINCIPAL,
+]);
+
+const normalizeTeacherId = (val: string | null | undefined): string | null | undefined => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    const trimmed = val.trim();
+    return trimmed.length > 0 ? trimmed : null;
+};
+
+const updateDepartmentLeadership = async (
+    departmentId: string,
+    rawPayload: unknown,
+    actor?: { id: string; role: string }
+) => {
+    const parsed = updateDepartmentLeadershipSchema.parse(rawPayload);
+    const nextHeadId = normalizeTeacherId(parsed.headId);
+    const nextMorningCiId = normalizeTeacherId(parsed.morningCiId);
+    const nextDayCiId = normalizeTeacherId(parsed.dayCiId);
+
+    const department = await prisma.department.findUnique({
+        where: { id: departmentId },
+        select: {
+            id: true,
+            name: true,
+            code: true,
+            headId: true,
+            morningCiId: true,
+            dayCiId: true,
+        },
+    });
+
+    if (!department) {
+        throw new AppError(httpCode.NOT_FOUND, "Department not found");
+    }
+
+    const teacherIdsToVerify = [nextHeadId, nextMorningCiId, nextDayCiId].filter(
+        (id): id is string => typeof id === "string"
+    );
+
+    if (teacherIdsToVerify.length > 0) {
+        const foundTeachers = await prisma.teacher.findMany({
+            where: { id: { in: teacherIdsToVerify } },
+            select: { id: true, headedDepartment: { select: { id: true } } },
+        });
+        const foundMap = new Map(foundTeachers.map((t) => [t.id, t]));
+
+        if (nextHeadId) {
+            const headTeacher = foundMap.get(nextHeadId);
+            if (!headTeacher) {
+                throw new AppError(httpCode.NOT_FOUND, "Selected Department Head teacher not found");
+            }
+            if (headTeacher.headedDepartment && headTeacher.headedDepartment.id !== departmentId) {
+                throw new AppError(
+                    httpCode.CONFLICT,
+                    "Selected teacher is already Department Head of another department"
+                );
+            }
+        }
+        if (nextMorningCiId && !foundMap.has(nextMorningCiId)) {
+            throw new AppError(httpCode.NOT_FOUND, "Selected Morning Shift CI teacher not found");
+        }
+        if (nextDayCiId && !foundMap.has(nextDayCiId)) {
+            throw new AppError(httpCode.NOT_FOUND, "Selected Day Shift CI teacher not found");
+        }
+    }
+
+    const finalHeadId = nextHeadId === undefined ? department.headId : nextHeadId;
+    const finalMorningCiId =
+        nextMorningCiId === undefined ? department.morningCiId : nextMorningCiId;
+    const finalDayCiId = nextDayCiId === undefined ? department.dayCiId : nextDayCiId;
+
+    const affectedTeacherIds = Array.from(
+        new Set(
+            [
+                department.headId,
+                department.morningCiId,
+                department.dayCiId,
+                finalHeadId,
+                finalMorningCiId,
+                finalDayCiId,
+            ].filter((id): id is string => Boolean(id))
+        )
+    );
+
+    const roleChanges: Array<{ userId: string; from: Role; to: Role }> = [];
+
+    const updatedDepartment = await prisma.$transaction(
+        async (tx) => {
+            const updated = await tx.department.update({
+                where: { id: departmentId },
+                data: {
+                    headId: finalHeadId,
+                    morningCiId: finalMorningCiId,
+                    dayCiId: finalDayCiId,
+                },
+                include: leadershipInclude,
+            });
+
+            if (affectedTeacherIds.length > 0) {
+                const teachers = await tx.teacher.findMany({
+                    where: { id: { in: affectedTeacherIds } },
+                    include: {
+                        user: { select: { id: true, role: true } },
+                        headedDepartment: { select: { id: true } },
+                        morningCiDepartments: { select: { id: true } },
+                        dayCiDepartments: { select: { id: true } },
+                    },
+                });
+
+                const userUpdates: Array<Promise<unknown>> = [];
+
+                for (const teacher of teachers) {
+                    if (PROTECTED_LEADERSHIP_ROLES.has(teacher.user.role)) continue;
+
+                    let targetRole: Role | null = null;
+                    if (teacher.headedDepartment) {
+                        targetRole = Role.DEPARTMENT_HEAD;
+                    } else if (
+                        teacher.morningCiDepartments.length > 0 ||
+                        teacher.dayCiDepartments.length > 0
+                    ) {
+                        targetRole = Role.CHIEF_INSTRUCTOR;
+                    } else if (
+                        teacher.user.role === Role.DEPARTMENT_HEAD ||
+                        teacher.user.role === Role.CHIEF_INSTRUCTOR
+                    ) {
+                        targetRole = Role.TEACHER;
+                    }
+
+                    if (targetRole && targetRole !== teacher.user.role) {
+                        userUpdates.push(
+                            tx.user.update({
+                                where: { id: teacher.user.id },
+                                data: { role: targetRole },
+                            })
+                        );
+                        roleChanges.push({
+                            userId: teacher.user.id,
+                            from: teacher.user.role,
+                            to: targetRole,
+                        });
+                    }
+                }
+
+                if (userUpdates.length > 0) {
+                    await Promise.all(userUpdates);
+                }
+            }
+
+            return updated;
+        },
+        { maxWait: 10000, timeout: 15000 }
+    );
+
+    await recordAuditLog({
+        actorId: actor?.id ?? null,
+        actorRole: actor?.role ?? Role.ADMIN,
+        action: SystemAuditAction.DEPARTMENT_CHANGED,
+        entityType: "Department",
+        entityId: department.id,
+        summary: `Updated leadership for ${department.name} (${department.code})`,
+        metadata: {
+            previous: {
+                headId: department.headId,
+                morningCiId: department.morningCiId,
+                dayCiId: department.dayCiId,
+            },
+            current: {
+                headId: finalHeadId,
+                morningCiId: finalMorningCiId,
+                dayCiId: finalDayCiId,
+            },
+            roleChanges,
+        },
+    });
+
+    return updatedDepartment;
+};
+
 export const departmentService = {
     createDepartment,
     getAllDepartment,
     getSingleDepartment,
     updateDepartment,
+    updateDepartmentLeadership,
     deleteDepartment,
 };

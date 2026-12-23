@@ -27,7 +27,8 @@ const getSingleStudent = catchAsync(
   async (req, res) => {
     const result =
       await StudentService.getSingleStudent(
-        req.params.id as string
+        req.params.id as string,
+        { id: req.user.id, role: req.user.role }
       );
 
     sendResponse(res, {
@@ -44,7 +45,8 @@ const getAllStudent = catchAsync(
 
     const result =
       await StudentService.getAllStudent(
-        req.query
+        req.query,
+        { id: req.user.id, role: req.user.role }
       );
 
     sendResponse(res, {

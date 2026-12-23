@@ -10,6 +10,7 @@ import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import httpCode from "../../utils/httpStatus.js";
 import { recordAuditLog } from "../../utils/auditLog.js";
+import { getLeadershipScope } from "../../utils/departmentScope.js";
 import {
     evaluatePromotionOutcome,
     parseReferredSubjectCodes,
@@ -22,13 +23,16 @@ interface AuthUser {
     role: string;
 }
 
-async function getScopedDepartmentId(user: AuthUser): Promise<string | null> {
-    if (user.role !== "DEPARTMENT_HEAD") return null;
-    const teacher = await prisma.teacher.findUnique({
-        where: { userId: user.id },
-        select: { headedDepartment: { select: { id: true } }, departmentId: true },
-    });
-    return teacher?.headedDepartment?.id ?? teacher?.departmentId ?? null;
+async function getLeadershipResultScope(user: AuthUser) {
+    if (user.role !== "DEPARTMENT_HEAD" && user.role !== "CHIEF_INSTRUCTOR") {
+        return null;
+    }
+    const scope = await getLeadershipScope(user.id, user.role);
+    if (scope.unbounded) return null;
+    return {
+        departmentId: scope.departmentId,
+        allowedShifts: scope.allowedShifts,
+    };
 }
 
 async function getStudentPendingBacklogCounts(studentIds: string[]) {
@@ -61,11 +65,11 @@ const getBatches = async (
     user: AuthUser,
     query: { departmentId?: string; semesterId?: string; publishStatus?: string }
 ) => {
-    const scopedDeptId = await getScopedDepartmentId(user);
+    const leadershipScope = await getLeadershipResultScope(user);
     const where: Prisma.ResultBatchWhereInput = {};
 
-    if (scopedDeptId) {
-        where.departmentId = scopedDeptId;
+    if (leadershipScope) {
+        where.departmentId = leadershipScope.departmentId;
     } else if (query.departmentId) {
         where.departmentId = query.departmentId;
     }
@@ -83,9 +87,13 @@ const getBatches = async (
         status: { in: ["WITHHELD", "ABSENT", "EXPELLED"] },
     };
 
-    if (scopedDeptId) {
-        backlogWhere.student = { departmentId: scopedDeptId };
-        heldWhere.batch = { departmentId: scopedDeptId };
+    if (leadershipScope) {
+        backlogWhere.student = {
+            departmentId: leadershipScope.departmentId,
+            shift: { in: leadershipScope.allowedShifts },
+        };
+        heldWhere.batch = { departmentId: leadershipScope.departmentId };
+        heldWhere.student = { shift: { in: leadershipScope.allowedShifts } };
     }
 
     const [batches, draftBatches, publishedBatches, totalPendingBacklogs, heldResults] =
@@ -122,7 +130,7 @@ const getBatches = async (
 };
 
 const getBatchById = async (user: AuthUser, batchId: string) => {
-    const scopedDeptId = await getScopedDepartmentId(user);
+    const leadershipScope = await getLeadershipResultScope(user);
     const batch = await prisma.resultBatch.findUnique({
         where: { id: batchId },
         include: {
@@ -130,6 +138,9 @@ const getBatchById = async (user: AuthUser, batchId: string) => {
             department: { select: { id: true, name: true, code: true } },
             semester: { select: { id: true, name: true, number: true } },
             semesterResults: {
+                ...(leadershipScope
+                    ? { where: { student: { shift: { in: leadershipScope.allowedShifts } } } }
+                    : {}),
                 orderBy: { rollSnapshot: "asc" },
                 include: {
                     student: {
@@ -138,6 +149,7 @@ const getBatchById = async (user: AuthUser, batchId: string) => {
                             name: true,
                             roll: true,
                             registrationNo: true,
+                            shift: true,
                             regulation: true,
                             isIrregular: true,
                             currentCgpa: true,
@@ -153,7 +165,7 @@ const getBatchById = async (user: AuthUser, batchId: string) => {
     if (!batch) {
         throw new AppError(httpCode.NOT_FOUND, "Result batch not found");
     }
-    if (scopedDeptId && batch.departmentId !== scopedDeptId) {
+    if (leadershipScope && batch.departmentId !== leadershipScope.departmentId) {
         throw new AppError(httpCode.FORBIDDEN, "Access denied for this department");
     }
 
@@ -1124,7 +1136,7 @@ const getBacklogs = async (
         search?: string;
     }
 ) => {
-    const scopedDeptId = await getScopedDepartmentId(user);
+    const leadershipScope = await getLeadershipResultScope(user);
     const where: Prisma.ReferredBacklogWhereInput = {
         status: query.status ?? "PENDING",
     };
@@ -1140,8 +1152,9 @@ const getBacklogs = async (
     }
 
     const studentWhere: Prisma.StudentWhereInput = {};
-    if (scopedDeptId) {
-        studentWhere.departmentId = scopedDeptId;
+    if (leadershipScope) {
+        studentWhere.departmentId = leadershipScope.departmentId;
+        studentWhere.shift = { in: leadershipScope.allowedShifts };
     } else if (query.departmentId) {
         studentWhere.departmentId = query.departmentId;
     }

@@ -14,6 +14,7 @@ router.get(
         Role.PRINCIPAL,
         Role.VICE_PRINCIPAL,
         Role.DEPARTMENT_HEAD,
+        Role.CHIEF_INSTRUCTOR,
         Role.TEACHER,
         Role.STUDENT
     ),
@@ -23,14 +24,14 @@ router.get(
 router.post(
     "/",
     authenticate,
-    authorize(Role.ADMIN, Role.DEPARTMENT_HEAD),
+    authorize(Role.ADMIN, Role.DEPARTMENT_HEAD, Role.CHIEF_INSTRUCTOR),
     routineController.createRoutine
 );
 
 router.delete(
     "/:id",
     authenticate,
-    authorize(Role.ADMIN, Role.DEPARTMENT_HEAD),
+    authorize(Role.ADMIN, Role.DEPARTMENT_HEAD, Role.CHIEF_INSTRUCTOR),
     routineController.deleteRoutine
 );
 

@@ -57,10 +57,16 @@ router.post(
     attendanceController.verifyScan
 );
 
-// Device reset (Teacher, Department Head, Admin, Principal)
+// Device reset (Teacher, Department Head, Chief Instructor, Admin, Principal)
 router.post(
     "/students/:studentId/reset-device",
-    authorize(Role.TEACHER, Role.DEPARTMENT_HEAD, Role.ADMIN, Role.PRINCIPAL),
+    authorize(
+        Role.TEACHER,
+        Role.DEPARTMENT_HEAD,
+        Role.CHIEF_INSTRUCTOR,
+        Role.ADMIN,
+        Role.PRINCIPAL
+    ),
     attendanceController.resetStudentDevice
 );
 

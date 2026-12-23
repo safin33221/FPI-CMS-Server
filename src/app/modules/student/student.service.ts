@@ -3,6 +3,7 @@ import { Prisma, Role, Shift, StudentStatus, SystemAuditAction } from "@prisma/c
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import { recordAuditLog } from "../../utils/auditLog.js";
+import { getLeadershipScope } from "../../utils/departmentScope.js";
 import httpCode from "../../utils/httpStatus.js";
 import type {
   BulkBoardRollInput,
@@ -11,20 +12,22 @@ import type {
   UpdateStudentInput,
 } from "./student.validation.js";
 
-const getAllStudent = async (query: {
-  page?: number;
-  limit?: number;
-  search?: string;
-  departmentId?: string;
-  semesterId?: string;
-  session?: string;
-  shift?: Shift;
-  status?: StudentStatus;
-  gender?: string;
-  sortBy?: string;
-  sortOrder?: "asc" | "desc";
-
-}) => {
+const getAllStudent = async (
+  query: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    departmentId?: string;
+    semesterId?: string;
+    session?: string;
+    shift?: Shift;
+    status?: StudentStatus;
+    gender?: string;
+    sortBy?: string;
+    sortOrder?: "asc" | "desc";
+  },
+  actor?: { id: string; role: string }
+) => {
   const page = Number(query.page) || 1;
   const limit = Number(query.limit) || 10;
   const skip = (page - 1) * limit;
@@ -101,6 +104,26 @@ const getAllStudent = async (query: {
 
   if (query.shift) {
     where.shift = query.shift;
+  }
+
+  if (actor) {
+    const scope = await getLeadershipScope(actor.id, actor.role);
+    if (!scope.unbounded) {
+      if (query.departmentId && query.departmentId !== scope.departmentId) {
+        throw new AppError(
+          httpCode.FORBIDDEN,
+          "You do not have access to students from another department"
+        );
+      }
+      if (query.shift && !scope.allowedShifts.includes(query.shift)) {
+        throw new AppError(
+          httpCode.FORBIDDEN,
+          "You do not have access to students from another shift"
+        );
+      }
+      where.departmentId = scope.departmentId;
+      where.shift = query.shift ? query.shift : { in: scope.allowedShifts };
+    }
   }
 
 
@@ -183,7 +206,10 @@ const getAllStudent = async (query: {
   };
 };
 
-const getSingleStudent = async (id: string) => {
+const getSingleStudent = async (
+  id: string,
+  actor?: { id: string; role: string }
+) => {
   const student = await prisma.student.findUnique({
     where: {
       id,
@@ -232,6 +258,21 @@ const getSingleStudent = async (id: string) => {
 
   if (!student) {
     throw new AppError(httpCode.NOT_FOUND, "Student not found");
+  }
+
+  if (actor) {
+    const scope = await getLeadershipScope(actor.id, actor.role);
+    if (!scope.unbounded) {
+      if (
+        student.departmentId !== scope.departmentId ||
+        !scope.allowedShifts.includes(student.shift)
+      ) {
+        throw new AppError(
+          httpCode.FORBIDDEN,
+          "You do not have access to this student"
+        );
+      }
+    }
   }
 
   return student;

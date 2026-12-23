@@ -9,7 +9,7 @@ const router: Router = Router();
 router.get(
     "/overview",
     authenticate,
-    authorize(Role.DEPARTMENT_HEAD),
+    authorize(Role.DEPARTMENT_HEAD, Role.CHIEF_INSTRUCTOR),
     departmentHeadDashboardController.getOverview
 );
 

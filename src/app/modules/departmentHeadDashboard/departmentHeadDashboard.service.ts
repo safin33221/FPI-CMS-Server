@@ -1,6 +1,7 @@
-import { StudentStatus, Weekday } from "@prisma/client";
+import { Shift, StudentStatus, Weekday } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
+import { getLeadershipScope } from "../../utils/departmentScope.js";
 import httpCode from "../../utils/httpStatus.js";
 
 const WEEKDAY_ORDER: Weekday[] = [
@@ -13,26 +14,52 @@ const WEEKDAY_ORDER: Weekday[] = [
     Weekday.FRIDAY,
 ];
 
-const getDepartmentHeadOverview = async (userId: string) => {
-    // Resolve teacher & department (prefer headedDepartment, fallback to teacher.department)
-    const teacher = await prisma.teacher.findUnique({
-        where: { userId },
-        include: {
-            headedDepartment: true,
-            department: true,
-        },
-    });
+const getDepartmentHeadOverview = async (
+    userId: string,
+    role: string,
+    requestedShift?: Shift
+) => {
+    const scope = await getLeadershipScope(userId, role);
+    if (scope.unbounded) {
+        throw new AppError(
+            httpCode.FORBIDDEN,
+            "Department leadership scope required for this endpoint"
+        );
+    }
 
-    const department = teacher?.headedDepartment ?? teacher?.department ?? null;
+    if (requestedShift && !scope.allowedShifts.includes(requestedShift)) {
+        throw new AppError(
+            httpCode.FORBIDDEN,
+            `You do not have access to ${requestedShift} shift data`
+        );
+    }
+
+    const effectiveShifts: Shift[] = requestedShift
+        ? [requestedShift]
+        : scope.allowedShifts;
+
+    const department = await prisma.department.findUnique({
+        where: { id: scope.departmentId },
+    });
 
     if (!department) {
         throw new AppError(
             httpCode.NOT_FOUND,
-            "No department associated with this Department Head account"
+            "No department associated with this leadership account"
         );
     }
 
     const departmentId = department.id;
+    const studentShiftFilter = { in: effectiveShifts };
+    const isSingleShiftFilter = effectiveShifts.length === 1;
+    const teacherShiftWhere = isSingleShiftFilter
+        ? {
+              OR: [
+                  { primaryShift: { in: effectiveShifts } },
+                  { primaryShift: null },
+              ],
+          }
+        : {};
 
     const [
         currentSession,
@@ -57,15 +84,15 @@ const getDepartmentHeadOverview = async (userId: string) => {
                 isActive: true,
             },
         }),
-        prisma.student.count({ where: { departmentId } }),
+        prisma.student.count({ where: { departmentId, shift: studentShiftFilter } }),
         prisma.student.count({
-            where: { departmentId, status: StudentStatus.ACTIVE },
+            where: { departmentId, shift: studentShiftFilter, status: StudentStatus.ACTIVE },
         }),
         prisma.student.count({
-            where: { departmentId, status: StudentStatus.PENDING_ACTIVATION },
+            where: { departmentId, shift: studentShiftFilter, status: StudentStatus.PENDING_ACTIVATION },
         }),
         prisma.teacher.findMany({
-            where: { departmentId },
+            where: { departmentId, ...teacherShiftWhere },
             include: {
                 user: {
                     select: {
@@ -100,7 +127,7 @@ const getDepartmentHeadOverview = async (userId: string) => {
             orderBy: { number: "asc" },
             include: {
                 students: {
-                    where: { departmentId },
+                    where: { departmentId, shift: studentShiftFilter },
                     select: { id: true, status: true },
                 },
                 subjectAssignments: {
@@ -113,6 +140,7 @@ const getDepartmentHeadOverview = async (userId: string) => {
             where: {
                 isActive: true,
                 subjectAssignment: { departmentId },
+                ...(isSingleShiftFilter ? { teacher: teacherShiftWhere } : {}),
             },
             include: {
                 subjectAssignment: {
@@ -131,7 +159,7 @@ const getDepartmentHeadOverview = async (userId: string) => {
             orderBy: { createdAt: "desc" },
         }),
         prisma.student.findMany({
-            where: { departmentId },
+            where: { departmentId, shift: studentShiftFilter },
             take: 6,
             orderBy: { createdAt: "desc" },
             include: {
@@ -153,6 +181,14 @@ const getDepartmentHeadOverview = async (userId: string) => {
     }
 
     return {
+        scope: {
+            role,
+            allowedShifts: scope.allowedShifts,
+            activeShift: requestedShift ?? (scope.allowedShifts.length === 1 ? scope.allowedShifts[0] : "ALL"),
+            isDepartmentHead: scope.isDepartmentHead,
+            isMorningCi: scope.isMorningCi,
+            isDayCi: scope.isDayCi,
+        },
         department: {
             id: department.id,
             name: department.name,

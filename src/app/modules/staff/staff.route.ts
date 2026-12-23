@@ -30,6 +30,13 @@ router.get(
     staffController.getDepartmentTeachers
 );
 
+router.patch(
+    "/teachers/:teacherId/shift",
+    authenticate,
+    authorize(Role.DEPARTMENT_HEAD, Role.ADMIN),
+    staffController.updateTeacherShift
+);
+
 router.get(
     "/",
     authenticate,

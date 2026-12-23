@@ -90,7 +90,9 @@ model Teacher {
     departmentId String
     department   Department @relation(fields: [departmentId], references: [id])
 
-    headedDepartment    Department?          @relation("DepartmentHead")
+    headedDepartment     Department?          @relation("DepartmentHead")
+    morningCiDepartments Department[]         @relation("MorningChiefInstructor")
+    dayCiDepartments     Department[]         @relation("DayChiefInstructor")
     teachingAssignments TeachingAssignment[]
     routines            ClassRoutine[]
     attendanceRecords   AttendanceRecord[]

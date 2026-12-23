@@ -2,6 +2,7 @@ import { Prisma, Role, SystemAuditAction, Weekday } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import { recordAuditLog } from "../../utils/auditLog.js";
+import { getLeadershipScope } from "../../utils/departmentScope.js";
 import httpCode from "../../utils/httpStatus.js";
 
 type RoutinePayload = {
@@ -176,8 +177,13 @@ const createRoutine = async (
     };
 
     let departmentId: string | undefined;
-    if (user.role === Role.DEPARTMENT_HEAD) {
-        departmentId = await getDepartmentId(user.id);
+    let allowedShifts: string[] | null = null;
+    if (user.role === Role.DEPARTMENT_HEAD || user.role === Role.CHIEF_INSTRUCTOR) {
+        const scope = await getLeadershipScope(user.id, user.role);
+        if (!scope.unbounded) {
+            departmentId = scope.departmentId;
+            allowedShifts = scope.allowedShifts;
+        }
     }
 
     const [assignment, teacher, room] = await Promise.all([
@@ -202,6 +208,18 @@ const createRoutine = async (
         throw new AppError(
             httpCode.BAD_REQUEST,
             "Invalid subject assignment, teacher, or room"
+        );
+    }
+
+    if (
+        allowedShifts &&
+        allowedShifts.length === 1 &&
+        teacher.primaryShift &&
+        !allowedShifts.includes(teacher.primaryShift)
+    ) {
+        throw new AppError(
+            httpCode.FORBIDDEN,
+            "Cannot create routine for a teacher from another shift"
         );
     }
 
@@ -281,12 +299,22 @@ const getRoutines = async (
             departmentId: student.departmentId,
             semesterId: student.semesterId,
         };
-    } else if (user.role === Role.DEPARTMENT_HEAD) {
-        const departmentId = await getDepartmentId(user.id);
-        whereClause.subjectAssignment = {
-            departmentId,
-            ...(filter.semesterId ? { semesterId: filter.semesterId } : {}),
-        };
+    } else if (user.role === Role.DEPARTMENT_HEAD || user.role === Role.CHIEF_INSTRUCTOR) {
+        const scope = await getLeadershipScope(user.id, user.role);
+        if (!scope.unbounded) {
+            whereClause.subjectAssignment = {
+                departmentId: scope.departmentId,
+                ...(filter.semesterId ? { semesterId: filter.semesterId } : {}),
+            };
+            if (scope.allowedShifts.length === 1) {
+                whereClause.teacher = {
+                    OR: [
+                        { primaryShift: { in: scope.allowedShifts } },
+                        { primaryShift: null },
+                    ],
+                };
+            }
+        }
     } else {
         // ADMIN or PRINCIPAL
         if (filter.departmentId || filter.semesterId) {
@@ -309,8 +337,13 @@ const deleteRoutine = async (
     user: { id: string; role: string }
 ) => {
     let departmentId: string | undefined;
-    if (user.role === Role.DEPARTMENT_HEAD) {
-        departmentId = await getDepartmentId(user.id);
+    let allowedShifts: string[] | null = null;
+    if (user.role === Role.DEPARTMENT_HEAD || user.role === Role.CHIEF_INSTRUCTOR) {
+        const scope = await getLeadershipScope(user.id, user.role);
+        if (!scope.unbounded) {
+            departmentId = scope.departmentId;
+            allowedShifts = scope.allowedShifts;
+        }
     }
 
     const routine = await prisma.classRoutine.findFirst({
@@ -318,10 +351,25 @@ const deleteRoutine = async (
             id,
             ...(departmentId ? { subjectAssignment: { departmentId } } : {}),
         },
+        include: {
+            teacher: { select: { primaryShift: true } },
+        },
     });
 
     if (!routine) {
         throw new AppError(httpCode.NOT_FOUND, "Routine not found");
+    }
+
+    if (
+        allowedShifts &&
+        allowedShifts.length === 1 &&
+        routine.teacher.primaryShift &&
+        !allowedShifts.includes(routine.teacher.primaryShift)
+    ) {
+        throw new AppError(
+            httpCode.FORBIDDEN,
+            "Cannot delete routine from another shift"
+        );
     }
 
     await prisma.classRoutine.delete({ where: { id } });

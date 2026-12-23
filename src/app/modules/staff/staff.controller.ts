@@ -4,6 +4,7 @@ import type {
     NextFunction,
 } from "express";
 
+import { z } from "zod";
 import catchAsync from "../../utils/catchAsync.js";
 
 import sendResponse from "../../utils/sendResponse.js";
@@ -90,9 +91,38 @@ const getSingleStaff = catchAsync(
     }
 );
 
+const updateTeacherShiftSchema = z.object({
+    primaryShift: z.enum(["MORNING", "DAY"]).nullable(),
+});
+
+const updateTeacherShift = catchAsync(
+    async (
+        req: Request,
+        res: Response,
+        _next: NextFunction
+    ) => {
+        const parsed = updateTeacherShiftSchema.parse(req.body);
+        const result = await staffService.updateTeacherShift(
+            (req as any).user,
+            String(req.params.teacherId),
+            parsed.primaryShift
+        );
+
+        sendResponse(res, {
+            status: httpCode.OK,
+            success: true,
+            message: parsed.primaryShift
+                ? "Teacher shift updated successfully"
+                : "Teacher shift removed successfully",
+            data: result,
+        });
+    }
+);
+
 export const staffController = {
     createStaff,
     getAllStaff,
     getDepartmentTeachers,
     getSingleStaff,
+    updateTeacherShift,
 };

@@ -95,6 +95,29 @@ const updateDepartment = catchAsync(
     }
 );
 
+const updateDepartmentLeadership = catchAsync(
+    async (
+        req: Request,
+        res: Response,
+        _next: NextFunction
+    ) => {
+        const result =
+            await departmentService.updateDepartmentLeadership(
+                req.params.id as string,
+                req.body,
+                { id: req.user.id, role: req.user.role }
+            );
+
+        sendResponse(res, {
+            status: httpCode.OK,
+            success: true,
+            message:
+                "Department leadership updated successfully",
+            data: result,
+        });
+    }
+);
+
 const deleteDepartment = catchAsync(
     async (
         req: Request,
@@ -122,5 +145,6 @@ export const departmentController = {
     getAllDepartment,
     getSingleDepartment,
     updateDepartment,
+    updateDepartmentLeadership,
     deleteDepartment,
 };

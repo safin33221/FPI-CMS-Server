@@ -28,6 +28,13 @@ router.get(
 );
 
 router.patch(
+    "/:id/leadership",
+    authenticate,
+    authorize(Role.ADMIN, Role.PRINCIPAL),
+    departmentController.updateDepartmentLeadership
+);
+
+router.patch(
     "/:id",
     authenticate,
     authorize(Role.ADMIN),

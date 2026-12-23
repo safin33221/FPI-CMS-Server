@@ -11,6 +11,7 @@ import {
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import { recordAuditLog } from "../../utils/auditLog.js";
+import { getLeadershipScope } from "../../utils/departmentScope.js";
 import httpCode from "../../utils/httpStatus.js";
 import {
     INACTIVE_STUDENT_STATUSES,
@@ -1405,11 +1406,30 @@ const resetStudentDevice = async (
             name: true,
             departmentId: true,
             semesterId: true,
+            shift: true,
         },
     });
 
     if (!student) {
         throw new AppError(httpCode.NOT_FOUND, "Student not found");
+    }
+
+    if (actorRole === Role.DEPARTMENT_HEAD || actorRole === Role.CHIEF_INSTRUCTOR) {
+        if (!actorUserId) {
+            throw new AppError(httpCode.UNAUTHORIZED, "Unauthorized");
+        }
+        const scope = await getLeadershipScope(actorUserId, actorRole);
+        if (!scope.unbounded) {
+            if (
+                student.departmentId !== scope.departmentId ||
+                !scope.allowedShifts.includes(student.shift)
+            ) {
+                throw new AppError(
+                    httpCode.FORBIDDEN,
+                    "You can only reset devices for students in your assigned department and shift"
+                );
+            }
+        }
     }
 
     if (actorRole === Role.TEACHER) {

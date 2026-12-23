@@ -15,5 +15,13 @@ export const createDepartmentSchema = z.object({
   headId: z.string().optional(),
 });
 
+export const updateDepartmentLeadershipSchema = z.object({
+  headId: z.string().nullable().optional(),
+  morningCiId: z.string().nullable().optional(),
+  dayCiId: z.string().nullable().optional(),
+});
+
 export type CreateDepartmentInput =
   z.infer<typeof createDepartmentSchema>;
+export type UpdateDepartmentLeadershipInput =
+  z.infer<typeof updateDepartmentLeadershipSchema>;

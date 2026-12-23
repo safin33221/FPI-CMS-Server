@@ -269,9 +269,48 @@ const getSingleStaff = async (
     return staff;
 };
 
+const updateTeacherShift = async (
+    actor: { id: string; role: string },
+    teacherId: string,
+    primaryShift: "MORNING" | "DAY" | null
+) => {
+    const teacher = await prisma.teacher.findUnique({
+        where: { id: teacherId },
+        select: { id: true, departmentId: true },
+    });
+
+    if (!teacher) {
+        throw new AppError(httpCode.NOT_FOUND, "Teacher not found");
+    }
+
+    if (actor.role === "DEPARTMENT_HEAD") {
+        const head = await prisma.teacher.findUnique({
+            where: { userId: actor.id },
+            select: {
+                departmentId: true,
+                headedDepartment: { select: { id: true } },
+            },
+        });
+        const headDeptId = head?.headedDepartment?.id ?? head?.departmentId;
+        if (!headDeptId || headDeptId !== teacher.departmentId) {
+            throw new AppError(
+                httpCode.FORBIDDEN,
+                "You can only manage shifts for teachers in your department"
+            );
+        }
+    }
+
+    return prisma.teacher.update({
+        where: { id: teacherId },
+        data: { primaryShift },
+        select: { id: true, primaryShift: true },
+    });
+};
+
 export const staffService = {
     createStaff,
     getAllStaff,
     getDepartmentTeachers,
     getSingleStaff,
+    updateTeacherShift,
 };
