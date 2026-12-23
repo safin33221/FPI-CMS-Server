@@ -170,6 +170,13 @@ export const validateStudentRow = (
         }
     }
 
+    if (student.shift) {
+        const normalizedShift = student.shift.trim().toUpperCase();
+        if (normalizedShift !== "MORNING" && normalizedShift !== "DAY") {
+            errors.push("Shift must be MORNING or DAY");
+        }
+    }
+
     //--------------------------------------------------
 
     return {

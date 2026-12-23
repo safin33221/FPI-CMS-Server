@@ -39,6 +39,11 @@ model Student {
     phone          String?
     dob            DateTime?
     status         StudentStatus @default(PENDING_ACTIVATION)
+    shift          Shift         @default(MORNING)
+    isTransferredIn Boolean      @default(false)
+    joinedSemester Int           @default(1)
+    transferDate   DateTime?
+    tcNumber       String?
     // Academic relation 
     departmentId   String
     department     Department    @relation(fields: [departmentId], references: [id])
@@ -53,6 +58,8 @@ model Student {
     attendanceRecords   AttendanceRecord[]
     attendanceAuditLogs AttendanceAuditLog[]
     studentMarks        StudentMark[]
+
+    @@index([departmentId, semesterId, shift])
 }
 
 model Teacher {
@@ -65,6 +72,7 @@ model Teacher {
 
     designation   String
     qualification String?
+    primaryShift  Shift?
 
     joiningDate     DateTime?
     experienceYears Int?
@@ -77,5 +85,6 @@ model Teacher {
     routines            ClassRoutine[]
     attendanceRecords   AttendanceRecord[]
     attendanceSessions  AttendanceSession[]
+    conductedSessions   AttendanceSession[]  @relation("ConductedAttendanceSessions")
     studentMarks        StudentMark[]
 }

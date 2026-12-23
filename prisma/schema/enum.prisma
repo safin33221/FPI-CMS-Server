@@ -27,7 +27,14 @@ enum StudentStatus {
   SUSPENDED
   GRADUATED
   DROPPED
+  DROPPED_OUT
   TRANSFERRED
+  TRANSFERRED_OUT
+}
+
+enum Shift {
+  MORNING
+  DAY
 }
 
 enum Weekday {
@@ -58,6 +65,7 @@ enum AttendanceSessionStatus {
   ACTIVE
   PAUSED
   ENDED
+  CANCELLED
 }
 
 enum AttendanceMethod {

@@ -9,6 +9,10 @@ import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import httpCode from "../../utils/httpStatus.js";
 import {
+    INACTIVE_STUDENT_STATUSES,
+    isReadOnlyStudentStatus,
+} from "../../utils/studentStatus.js";
+import {
     generateLive4DigitCode,
     generateSessionSecret,
     getDhakaDateString,
@@ -254,7 +258,7 @@ const getSessionLiveFeed = async (userId: string, sessionId: string) => {
             where: {
                 departmentId: session.subjectAssignment.departmentId,
                 semesterId: session.subjectAssignment.semesterId,
-                status: { not: StudentStatus.DROPPED },
+                status: { notIn: INACTIVE_STUDENT_STATUSES },
             },
             select: {
                 id: true,
@@ -514,8 +518,11 @@ const verifyScan = async (
         throw new AppError(httpCode.NOT_FOUND, "Student profile not found");
     }
 
-    if (student.status === StudentStatus.DROPPED || student.status === StudentStatus.SUSPENDED) {
-        throw new AppError(httpCode.FORBIDDEN, "Your student account is not active");
+    if (isReadOnlyStudentStatus(student.status)) {
+        throw new AppError(
+            httpCode.FORBIDDEN,
+            "Your student account is in read-only mode and cannot submit attendance"
+        );
     }
 
     const session = await prisma.attendanceSession.findUnique({
@@ -893,11 +900,11 @@ const submitWirelessAttendance = async (
         throw new AppError(httpCode.NOT_FOUND, "Student profile not found");
     }
 
-    if (
-        student.status === StudentStatus.DROPPED ||
-        student.status === StudentStatus.SUSPENDED
-    ) {
-        throw new AppError(httpCode.FORBIDDEN, "Your student account is not active");
+    if (isReadOnlyStudentStatus(student.status)) {
+        throw new AppError(
+            httpCode.FORBIDDEN,
+            "Your student account is in read-only mode and cannot submit attendance"
+        );
     }
 
     const session = await prisma.attendanceSession.findUnique({

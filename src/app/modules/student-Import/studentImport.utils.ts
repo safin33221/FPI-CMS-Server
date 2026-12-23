@@ -107,4 +107,11 @@ export const mapExcelRow = (
             EXCEL_KEYS.session
         )
     ),
+
+    shift: toString(
+        getValue(
+            row,
+            EXCEL_KEYS.shift
+        )
+    ),
 });

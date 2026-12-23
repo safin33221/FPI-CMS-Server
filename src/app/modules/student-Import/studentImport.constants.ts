@@ -46,4 +46,9 @@ export const EXCEL_KEYS = {
     session: [
         "Session",
     ],
+
+    shift: [
+        "Shift",
+        "shift",
+    ],
 };

@@ -8,5 +8,6 @@ model Room {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  routines ClassRoutine[]
+  routines                   ClassRoutine[]
+  overrideAttendanceSessions AttendanceSession[] @relation("OverrideRoomAttendanceSessions")
 }

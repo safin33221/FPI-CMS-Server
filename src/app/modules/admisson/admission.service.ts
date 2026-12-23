@@ -2,6 +2,7 @@ import bcrypt from "bcrypt";
 import {
     AdmissionStatus,
     Role,
+    Shift,
     StudentStatus,
 } from "@prisma/client";
 
@@ -14,6 +15,9 @@ interface ConfirmAdmissionPayload {
     feeVerified: boolean;
     documentVerified: boolean;
     remarks?: string;
+    shift?: Shift;
+    isTransferredIn?: boolean;
+    joinedSemester?: number;
 }
 
 const confirmAdmission = async (
@@ -97,6 +101,13 @@ const confirmAdmission = async (
                 data: {
                     userId: user.id,
                     status: StudentStatus.ACTIVE,
+                    ...(payload.shift !== undefined ? { shift: payload.shift } : {}),
+                    ...(payload.isTransferredIn !== undefined
+                        ? { isTransferredIn: payload.isTransferredIn }
+                        : {}),
+                    ...(payload.joinedSemester !== undefined
+                        ? { joinedSemester: payload.joinedSemester }
+                        : {}),
                 },
             });
 

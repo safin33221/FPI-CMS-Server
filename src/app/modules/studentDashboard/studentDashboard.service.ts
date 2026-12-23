@@ -2,6 +2,7 @@ import { AttendanceStatus, StudentStatus, Weekday } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import httpCode from "../../utils/httpStatus.js";
+import { isReadOnlyStudentStatus } from "../../utils/studentStatus.js";
 
 const WEEKDAY_BY_JS_DAY: Weekday[] = [
     Weekday.SUNDAY,
@@ -52,6 +53,35 @@ const resolveStudentProfile = async (userId: string) => {
     }
 
     return student;
+};
+
+const filterEligibleAttendanceRecords = <
+    T extends {
+        date: string;
+        subjectAssignment?: { semester?: { number: number } | null } | null;
+    }
+>(
+    records: T[],
+    student: {
+        joinedSemester: number;
+        isTransferredIn: boolean;
+        transferDate: Date | null;
+        admission?: { confirmedAt: Date | null } | null;
+    }
+): T[] => {
+    const admissionDate = student.transferDate ?? (student.isTransferredIn ? student.admission?.confirmedAt : null);
+    const cutoffDate = admissionDate ? admissionDate.toISOString().slice(0, 10) : null;
+
+    return records.filter((r) => {
+        const semNumber = r.subjectAssignment?.semester?.number;
+        if (semNumber !== undefined && semNumber !== null && semNumber < student.joinedSemester) {
+            return false;
+        }
+        if (cutoffDate && r.date < cutoffDate) {
+            return false;
+        }
+        return true;
+    });
 };
 
 const getStudentOverview = async (userId: string) => {
@@ -112,6 +142,7 @@ const getStudentOverview = async (userId: string) => {
                 subjectAssignment: {
                     include: {
                         subject: { select: { code: true, name: true } },
+                        semester: { select: { number: true } },
                     },
                 },
             },
@@ -150,14 +181,18 @@ const getStudentOverview = async (userId: string) => {
         slots: routines.filter((r) => r.day === day).length,
     }));
 
-    const totalAtt = attendanceRecords.length;
-    const presentAtt = attendanceRecords.filter(
+    const eligibleAttendanceRecords = filterEligibleAttendanceRecords(
+        attendanceRecords,
+        student
+    );
+    const totalAtt = eligibleAttendanceRecords.length;
+    const presentAtt = eligibleAttendanceRecords.filter(
         (r) => r.status === AttendanceStatus.PRESENT
     ).length;
-    const lateAtt = attendanceRecords.filter(
+    const lateAtt = eligibleAttendanceRecords.filter(
         (r) => r.status === AttendanceStatus.LATE
     ).length;
-    const absentAtt = attendanceRecords.filter(
+    const absentAtt = eligibleAttendanceRecords.filter(
         (r) => r.status === AttendanceStatus.ABSENT
     ).length;
     const attendanceRate =
@@ -187,6 +222,12 @@ const getStudentOverview = async (userId: string) => {
             session: student.session,
             batch: student.batch,
             status: student.status,
+            shift: student.shift,
+            isTransferredIn: student.isTransferredIn,
+            joinedSemester: student.joinedSemester,
+            transferDate: student.transferDate,
+            tcNumber: student.tcNumber,
+            isReadOnly: isReadOnlyStudentStatus(student.status),
             email: student.user?.email ?? null,
             profileImage: student.user?.profileImage ?? null,
             department: student.department,
@@ -274,6 +315,13 @@ const getStudentSubjects = async (userId: string) => {
         }),
         prisma.attendanceRecord.findMany({
             where: { studentId: student.id },
+            include: {
+                subjectAssignment: {
+                    include: {
+                        semester: { select: { number: true } },
+                    },
+                },
+            },
         }),
         prisma.studentMark.findMany({
             where: { studentId: student.id },
@@ -281,8 +329,13 @@ const getStudentSubjects = async (userId: string) => {
         }),
     ]);
 
+    const eligibleAttendanceRecords = filterEligibleAttendanceRecords(
+        attendanceRecords,
+        student
+    );
+
     return subjectAssignments.map((sa) => {
-        const subAtt = attendanceRecords.filter(
+        const subAtt = eligibleAttendanceRecords.filter(
             (r) => r.subjectAssignmentId === sa.id
         );
         const present = subAtt.filter(
@@ -341,6 +394,7 @@ const getStudentAttendance = async (userId: string) => {
                 subjectAssignment: {
                     include: {
                         subject: { select: { id: true, code: true, name: true } },
+                        semester: { select: { number: true } },
                     },
                 },
                 teacher: {
@@ -364,8 +418,10 @@ const getStudentAttendance = async (userId: string) => {
         }),
     ]);
 
+    const eligibleRecords = filterEligibleAttendanceRecords(records, student);
+
     const subjectBreakdown = subjectAssignments.map((sa) => {
-        const subRecords = records.filter((r) => r.subjectAssignmentId === sa.id);
+        const subRecords = eligibleRecords.filter((r) => r.subjectAssignmentId === sa.id);
         const present = subRecords.filter(
             (r) => r.status === AttendanceStatus.PRESENT
         ).length;
@@ -390,10 +446,10 @@ const getStudentAttendance = async (userId: string) => {
         };
     });
 
-    const total = records.length;
-    const present = records.filter((r) => r.status === AttendanceStatus.PRESENT).length;
-    const late = records.filter((r) => r.status === AttendanceStatus.LATE).length;
-    const absent = records.filter((r) => r.status === AttendanceStatus.ABSENT).length;
+    const total = eligibleRecords.length;
+    const present = eligibleRecords.filter((r) => r.status === AttendanceStatus.PRESENT).length;
+    const late = eligibleRecords.filter((r) => r.status === AttendanceStatus.LATE).length;
+    const absent = eligibleRecords.filter((r) => r.status === AttendanceStatus.ABSENT).length;
     const overallRate = total > 0 ? Math.round(((present + late) / total) * 100) : 0;
 
     return {

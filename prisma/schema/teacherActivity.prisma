@@ -46,6 +46,15 @@ model AttendanceSession {
   teacherId String
   teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
 
+  conductedByTeacherId String?
+  conductedByTeacher   Teacher? @relation("ConductedAttendanceSessions", fields: [conductedByTeacherId], references: [id], onDelete: SetNull)
+
+  overrideRoomId String?
+  overrideRoom   Room?   @relation("OverrideRoomAttendanceSessions", fields: [overrideRoomId], references: [id], onDelete: SetNull)
+
+  isExtraClass Boolean @default(false)
+  periodCount  Int     @default(1)
+
   academicSessionId String?
   academicSession   AcademicSession? @relation(fields: [academicSessionId], references: [id])
 

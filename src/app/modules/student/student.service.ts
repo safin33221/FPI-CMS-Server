@@ -1,8 +1,14 @@
-import { Prisma, StudentStatus } from "@prisma/client";
+import { Prisma, Role, Shift, StudentStatus } from "@prisma/client";
 
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import httpCode from "../../utils/httpStatus.js";
+import type {
+  BulkBoardRollInput,
+  CreateStudentInput,
+  TransferOutInput,
+  UpdateStudentInput,
+} from "./student.validation.js";
 
 const getAllStudent = async (query: {
   page?: number;
@@ -11,6 +17,7 @@ const getAllStudent = async (query: {
   departmentId?: string;
   semesterId?: string;
   session?: string;
+  shift?: Shift;
   status?: StudentStatus;
   gender?: string;
   sortBy?: string;
@@ -89,6 +96,10 @@ const getAllStudent = async (query: {
 
   if (query.session) {
     where.session = query.session;
+  }
+
+  if (query.shift) {
+    where.shift = query.shift;
   }
 
 
@@ -274,8 +285,181 @@ const verifyStudent = async (data: {
   }
 };
 
+const createStudent = async (payload: CreateStudentInput) => {
+  const [department, semester] = await Promise.all([
+    prisma.department.findUnique({ where: { id: payload.departmentId }, select: { id: true } }),
+    prisma.semester.findUnique({ where: { id: payload.semesterId }, select: { id: true } }),
+  ]);
+
+  if (!department) {
+    throw new AppError(httpCode.NOT_FOUND, "Department not found");
+  }
+  if (!semester) {
+    throw new AppError(httpCode.NOT_FOUND, "Semester not found");
+  }
+
+  if (payload.roll) {
+    const existingRoll = await prisma.student.findUnique({ where: { roll: payload.roll }, select: { id: true } });
+    if (existingRoll) {
+      throw new AppError(httpCode.CONFLICT, "A student with this roll already exists");
+    }
+  }
+  if (payload.registrationNo) {
+    const existingReg = await prisma.student.findUnique({
+      where: { registrationNo: payload.registrationNo },
+      select: { id: true },
+    });
+    if (existingReg) {
+      throw new AppError(httpCode.CONFLICT, "A student with this registration number already exists");
+    }
+  }
+
+  return prisma.student.create({
+    data: {
+      name: payload.name,
+      departmentId: payload.departmentId,
+      semesterId: payload.semesterId,
+      shift: payload.shift,
+      roll: payload.roll ?? null,
+      registrationNo: payload.registrationNo ?? null,
+      session: payload.session ?? null,
+      batch: payload.batch ?? null,
+      phone: payload.phone ?? null,
+      dob: payload.dob ? new Date(payload.dob) : null,
+      isTransferredIn: payload.isTransferredIn ?? false,
+      joinedSemester: payload.joinedSemester ?? 1,
+      transferDate: payload.transferDate ? new Date(payload.transferDate) : null,
+      tcNumber: payload.tcNumber ?? null,
+    },
+    include: {
+      department: { select: { id: true, name: true, code: true } },
+      semester: { select: { id: true, name: true, number: true } },
+    },
+  });
+};
+
+const updateStudent = async (
+  id: string,
+  payload: UpdateStudentInput,
+  requesterRole: Role
+) => {
+  const existing = await prisma.student.findUnique({ where: { id } });
+  if (!existing) {
+    throw new AppError(httpCode.NOT_FOUND, "Student not found");
+  }
+
+  if (payload.shift !== undefined && payload.shift !== existing.shift) {
+    if (requesterRole !== Role.ADMIN || payload.overrideShift !== true) {
+      throw new AppError(
+        httpCode.FORBIDDEN,
+        "Shift is immutable after admission. Only ADMIN with explicit overrideShift flag can modify it."
+      );
+    }
+  }
+
+  const { overrideShift: _overrideShift, dob, transferDate, ...rest } = payload;
+
+  const updateData: Prisma.StudentUpdateInput = {};
+  if (rest.name !== undefined) updateData.name = rest.name;
+  if (rest.roll !== undefined) updateData.roll = rest.roll;
+  if (rest.registrationNo !== undefined) updateData.registrationNo = rest.registrationNo;
+  if (rest.session !== undefined) updateData.session = rest.session;
+  if (rest.batch !== undefined) updateData.batch = rest.batch;
+  if (rest.phone !== undefined) updateData.phone = rest.phone;
+  if (rest.status !== undefined) updateData.status = rest.status;
+  if (rest.shift !== undefined) updateData.shift = rest.shift;
+  if (rest.isTransferredIn !== undefined) updateData.isTransferredIn = rest.isTransferredIn;
+  if (rest.joinedSemester !== undefined) updateData.joinedSemester = rest.joinedSemester;
+  if (rest.tcNumber !== undefined) updateData.tcNumber = rest.tcNumber;
+  if (rest.departmentId !== undefined) updateData.department = { connect: { id: rest.departmentId } };
+  if (rest.semesterId !== undefined) updateData.semester = { connect: { id: rest.semesterId } };
+  if (dob !== undefined) updateData.dob = dob ? new Date(dob) : null;
+  if (transferDate !== undefined) updateData.transferDate = transferDate ? new Date(transferDate) : null;
+
+  return prisma.student.update({
+    where: { id },
+    data: updateData,
+    include: {
+      department: { select: { id: true, name: true, code: true } },
+      semester: { select: { id: true, name: true, number: true } },
+    },
+  });
+};
+
+const transferOutStudent = async (id: string, payload: TransferOutInput) => {
+  const existing = await prisma.student.findUnique({ where: { id } });
+  if (!existing) {
+    throw new AppError(httpCode.NOT_FOUND, "Student not found");
+  }
+
+  return prisma.student.update({
+    where: { id },
+    data: {
+      status: StudentStatus.TRANSFERRED_OUT,
+      tcNumber: payload.tcNumber,
+      transferDate: payload.transferDate ? new Date(payload.transferDate) : new Date(),
+    },
+    include: {
+      department: { select: { id: true, name: true, code: true } },
+      semester: { select: { id: true, name: true, number: true } },
+    },
+  });
+};
+
+const bulkUpdateBoardRolls = async (payload: BulkBoardRollInput) => {
+  const updated = await prisma.$transaction(async (tx) => {
+    const results = [];
+    for (const item of payload.updates) {
+      let targetStudentId = item.studentId;
+      if (!targetStudentId && item.admissionId) {
+        const admission = await tx.admission.findUnique({
+          where: { id: item.admissionId },
+          select: { studentId: true },
+        });
+        if (!admission) {
+          throw new AppError(
+            httpCode.NOT_FOUND,
+            `Admission record not found: ${item.admissionId}`
+          );
+        }
+        targetStudentId = admission.studentId;
+      }
+
+      if (!targetStudentId) {
+        throw new AppError(httpCode.BAD_REQUEST, "Either studentId or admissionId is required");
+      }
+
+      const student = await tx.student.update({
+        where: { id: targetStudentId },
+        data: {
+          roll: item.roll,
+          registrationNo: item.registrationNo,
+        },
+        select: {
+          id: true,
+          name: true,
+          roll: true,
+          registrationNo: true,
+          shift: true,
+        },
+      });
+      results.push(student);
+    }
+    return results;
+  });
+
+  return {
+    updatedCount: updated.length,
+    students: updated,
+  };
+};
+
 export const StudentService = {
   getAllStudent,
   getSingleStudent,
-  verifyStudent
+  verifyStudent,
+  createStudent,
+  updateStudent,
+  transferOutStudent,
+  bulkUpdateBoardRolls,
 };

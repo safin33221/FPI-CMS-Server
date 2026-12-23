@@ -310,6 +310,7 @@ const commitImport = async (fileId: string) => {
         registrationNo: string;
         phone: string | null;
         session: string;
+        shift: "MORNING" | "DAY";
         departmentId: string;
         semesterId: string;
     }> = [];
@@ -338,12 +339,17 @@ const commitImport = async (fileId: string) => {
             continue;
         }
 
+        const normalizedShift = student.shift?.trim().toUpperCase();
+        const shift: "MORNING" | "DAY" =
+            normalizedShift === "DAY" ? "DAY" : "MORNING";
+
         studentsToCreate.push({
             name: student.fullName,
             roll: rollStr,
             registrationNo: regStr,
             phone: student.phone ? String(student.phone).trim() : null,
             session: student.session,
+            shift,
             departmentId: department.id,
             semesterId,
         });

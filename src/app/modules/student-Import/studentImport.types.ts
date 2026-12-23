@@ -14,6 +14,7 @@ export interface ParsedStudentRow {
     departmentCode: string;
     semesterNumber: number;
     session: string;
+    shift?: string;
 }
 
 export interface PreviewStudent {

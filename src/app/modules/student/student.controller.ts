@@ -1,7 +1,14 @@
 import { unlink } from 'node:fs/promises';
 import type { Request, Response } from 'express';
+import { Role } from '@prisma/client';
 import catchAsync from '../../utils/catchAsync.js';
 import { StudentService } from './student.service.js';
+import {
+  bulkBoardRollSchema,
+  createStudentSchema,
+  transferOutSchema,
+  updateStudentSchema,
+} from './student.validation.js';
 import sendResponse from '../../utils/sendResponse.js';
 import httpCode from '../../utils/httpStatus.js';
 
@@ -77,8 +84,67 @@ const verifyStudent = catchAsync(async (req: Request, res: Response) => {
   })
 });
 
+const createStudent = catchAsync(async (req: Request, res: Response) => {
+  const payload = createStudentSchema.parse(req.body);
+  const result = await StudentService.createStudent(payload);
+
+  sendResponse(res, {
+    status: httpCode.CREATED,
+    success: true,
+    message: "Student created successfully",
+    data: result,
+  });
+});
+
+const updateStudent = catchAsync(async (req: Request, res: Response) => {
+  const payload = updateStudentSchema.parse(req.body);
+  const result = await StudentService.updateStudent(
+    req.params.id as string,
+    payload,
+    req.user.role as Role
+  );
+
+  sendResponse(res, {
+    status: httpCode.OK,
+    success: true,
+    message: "Student updated successfully",
+    data: result,
+  });
+});
+
+const transferOutStudent = catchAsync(async (req: Request, res: Response) => {
+  const payload = transferOutSchema.parse(req.body);
+  const result = await StudentService.transferOutStudent(
+    req.params.id as string,
+    payload
+  );
+
+  sendResponse(res, {
+    status: httpCode.OK,
+    success: true,
+    message: "Student marked as transferred out successfully",
+    data: result,
+  });
+});
+
+const bulkUpdateBoardRolls = catchAsync(async (req: Request, res: Response) => {
+  const payload = bulkBoardRollSchema.parse(req.body);
+  const result = await StudentService.bulkUpdateBoardRolls(payload);
+
+  sendResponse(res, {
+    status: httpCode.OK,
+    success: true,
+    message: "Board roll and registration numbers updated successfully",
+    data: result,
+  });
+});
+
 export const StudentController = {
   getAllStudent,
   getSingleStudent,
   verifyStudent,
+  createStudent,
+  updateStudent,
+  transferOutStudent,
+  bulkUpdateBoardRolls,
 };

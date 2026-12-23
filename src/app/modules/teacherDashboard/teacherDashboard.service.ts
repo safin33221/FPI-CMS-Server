@@ -2,6 +2,7 @@ import { AttendanceStatus, ExamType, StudentStatus, Weekday } from "@prisma/clie
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import httpCode from "../../utils/httpStatus.js";
+import { INACTIVE_STUDENT_STATUSES } from "../../utils/studentStatus.js";
 
 const WEEKDAY_BY_JS_DAY: Weekday[] = [
     Weekday.SUNDAY,
@@ -213,7 +214,7 @@ const getTeacherOverview = async (userId: string) => {
                 where: {
                     departmentId,
                     semesterId,
-                    status: { not: StudentStatus.DROPPED },
+                    status: { notIn: INACTIVE_STUDENT_STATUSES },
                 },
             });
             cohortStudentCounts.set(key, count);
@@ -358,7 +359,7 @@ const getTeacherClasses = async (userId: string) => {
                     where: {
                         departmentId: cls.department.id,
                         semesterId: cls.semester.id,
-                        status: { not: StudentStatus.DROPPED },
+                        status: { notIn: INACTIVE_STUDENT_STATUSES },
                     },
                 }),
                 prisma.attendanceRecord.groupBy({
@@ -407,7 +408,7 @@ const getClassStudents = async (userId: string, subjectAssignmentId: string) => 
         where: {
             departmentId: subjectAssignment.departmentId,
             semesterId: subjectAssignment.semesterId,
-            status: { not: StudentStatus.DROPPED },
+            status: { notIn: INACTIVE_STUDENT_STATUSES },
         },
         select: {
             id: true,
@@ -460,7 +461,7 @@ const getAttendanceSheet = async (
             where: {
                 departmentId: subjectAssignment.departmentId,
                 semesterId: subjectAssignment.semesterId,
-                status: { not: StudentStatus.DROPPED },
+                status: { notIn: INACTIVE_STUDENT_STATUSES },
             },
             select: {
                 id: true,
@@ -590,7 +591,7 @@ const getMarksSheet = async (
             where: {
                 departmentId: subjectAssignment.departmentId,
                 semesterId: subjectAssignment.semesterId,
-                status: { not: StudentStatus.DROPPED },
+                status: { notIn: INACTIVE_STUDENT_STATUSES },
             },
             select: {
                 id: true,
