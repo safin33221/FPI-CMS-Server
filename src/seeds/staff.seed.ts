@@ -1,4 +1,4 @@
-import { Gender, Role } from "@prisma/client";
+import { Gender, Role, Shift, TeacherShift } from "@prisma/client";
 import bcrypt from "bcrypt";
 import { prisma } from "../lib/prisma.js";
 
@@ -29,7 +29,9 @@ interface TeacherSeed {
     qualification: string;
     joiningDate: string;
     experienceYears: number;
+    shift?: TeacherShift;
     isDepartmentHead?: boolean;
+    ciShift?: Shift;
 }
 
 export const seedStaffAndTeachers = async () => {
@@ -420,8 +422,82 @@ export const seedStaffAndTeachers = async () => {
             joiningDate: "2017-10-08",
             experienceYears: 9,
         },
+        // Shift-locked Chief Instructors (MORNING & DAY) for CST & CVT
+        {
+            loginId: "20801",
+            name: "Engr. Md.Kamruzzaman (Morning CI - CST)",
+            email: "ci.morning.cst@fpi.edu.bd",
+            role: Role.CHIEF_INSTRUCTOR,
+            gender: Gender.MALE,
+            phone: "+8801712000801",
+            address: "Trunk Road, Feni Sadar",
+            city: "Feni",
+            district: "Feni",
+            departmentCode: "CST",
+            designation: "Chief Instructor (Morning Shift - CST)",
+            qualification: "B.Sc. in CSE (DUET)",
+            joiningDate: "2011-02-01",
+            experienceYears: 15,
+            shift: TeacherShift.MORNING,
+            ciShift: Shift.MORNING,
+        },
+        {
+            loginId: "20802",
+            name: "Engr. Nusrat Jahan (Day CI - CST)",
+            email: "ci.day.cst@fpi.edu.bd",
+            role: Role.CHIEF_INSTRUCTOR,
+            gender: Gender.FEMALE,
+            phone: "+8801712000802",
+            address: "Sadar Hospital Road, Feni Sadar",
+            city: "Feni",
+            district: "Feni",
+            departmentCode: "CST",
+            designation: "Chief Instructor (Day Shift - CST)",
+            qualification: "B.Sc. in CSE (CUET)",
+            joiningDate: "2012-04-15",
+            experienceYears: 14,
+            shift: TeacherShift.DAY,
+            ciShift: Shift.DAY,
+        },
+        {
+            loginId: "20803",
+            name: "Engr. Md. Rafiqul Islam (Morning CI - CVT)",
+            email: "ci.morning.cvt@fpi.edu.bd",
+            role: Role.CHIEF_INSTRUCTOR,
+            gender: Gender.MALE,
+            phone: "+8801712000803",
+            address: "Mohipal, Feni Sadar",
+            city: "Feni",
+            district: "Feni",
+            departmentCode: "CVT",
+            designation: "Chief Instructor (Morning Shift - CVT)",
+            qualification: "B.Sc. in Civil Engineering (DUET)",
+            joiningDate: "2010-08-01",
+            experienceYears: 16,
+            shift: TeacherShift.MORNING,
+            ciShift: Shift.MORNING,
+        },
+        {
+            loginId: "20804",
+            name: "Engr. Tahmina Akter (Day CI - CVT)",
+            email: "ci.day.cvt@fpi.edu.bd",
+            role: Role.CHIEF_INSTRUCTOR,
+            gender: Gender.FEMALE,
+            phone: "+8801712000804",
+            address: "Academy Road, Feni Sadar",
+            city: "Feni",
+            district: "Feni",
+            departmentCode: "CVT",
+            designation: "Chief Instructor (Day Shift - CVT)",
+            qualification: "B.Sc. in Civil Engineering (CUET)",
+            joiningDate: "2013-03-10",
+            experienceYears: 13,
+            shift: TeacherShift.DAY,
+            ciShift: Shift.DAY,
+        },
     ];
 
+    let teacherIndex = 0;
     for (const t of teachers) {
         const dept = await prisma.department.findUnique({
             where: { code: t.departmentCode },
@@ -429,6 +505,21 @@ export const seedStaffAndTeachers = async () => {
         if (!dept) {
             throw new Error(`Department not found for code: ${t.departmentCode}`);
         }
+
+        const resolvedTeacherShift: TeacherShift = t.isDepartmentHead
+            ? TeacherShift.BOTH
+            : t.shift ??
+              (teacherIndex % 3 === 0
+                  ? TeacherShift.MORNING
+                  : teacherIndex % 3 === 1
+                    ? TeacherShift.DAY
+                    : TeacherShift.BOTH);
+        teacherIndex++;
+
+        const resolvedPrimaryShift: Shift | null =
+            resolvedTeacherShift === TeacherShift.BOTH
+                ? null
+                : (resolvedTeacherShift as Shift);
 
         let user = await prisma.user.findUnique({
             where: { email: t.email },
@@ -460,6 +551,8 @@ export const seedStaffAndTeachers = async () => {
             update: {
                 designation: t.designation,
                 qualification: t.qualification,
+                shift: resolvedTeacherShift,
+                primaryShift: resolvedPrimaryShift,
                 joiningDate: new Date(t.joiningDate),
                 experienceYears: t.experienceYears,
                 departmentId: dept.id,
@@ -469,6 +562,8 @@ export const seedStaffAndTeachers = async () => {
                 teacherId: t.loginId,
                 designation: t.designation,
                 qualification: t.qualification,
+                shift: resolvedTeacherShift,
+                primaryShift: resolvedPrimaryShift,
                 joiningDate: new Date(t.joiningDate),
                 experienceYears: t.experienceYears,
                 departmentId: dept.id,
@@ -479,6 +574,18 @@ export const seedStaffAndTeachers = async () => {
             await prisma.department.update({
                 where: { id: dept.id },
                 data: { headId: teacherRecord.id },
+            });
+        }
+        if (t.ciShift === Shift.MORNING) {
+            await prisma.department.update({
+                where: { id: dept.id },
+                data: { morningCiId: teacherRecord.id },
+            });
+        }
+        if (t.ciShift === Shift.DAY) {
+            await prisma.department.update({
+                where: { id: dept.id },
+                data: { dayCiId: teacherRecord.id },
             });
         }
     }

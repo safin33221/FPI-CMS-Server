@@ -1,4 +1,4 @@
-import { AdmissionStatus, Gender, Role, StudentStatus } from "@prisma/client";
+import { AdmissionStatus, Gender, Role, Shift, StudentStatus } from "@prisma/client";
 import bcrypt from "bcrypt";
 import { prisma } from "../lib/prisma.js";
 
@@ -33,6 +33,7 @@ export const seedStudents = async () => {
             dob: new Date("2006-05-14"),
             departmentId: cstDept.id,
             semesterId: sem4.id,
+            shift: Shift.MORNING,
         },
         {
             loginId: "654322",
@@ -50,6 +51,43 @@ export const seedStudents = async () => {
             dob: new Date("2007-08-22"),
             departmentId: cvtDept.id,
             semesterId: sem2.id,
+            shift: Shift.MORNING,
+        },
+        {
+            loginId: "654323",
+            roll: "654323",
+            registrationNo: "1502345680",
+            name: "Md. Arifur Rahman",
+            email: "arifur.rahman.student@fpi.edu.bd",
+            gender: Gender.MALE,
+            phone: "+8801812345603",
+            address: "Mohipal, Feni Sadar",
+            city: "Feni",
+            district: "Feni",
+            session: "2024-2025",
+            batch: "2024",
+            dob: new Date("2006-09-10"),
+            departmentId: cstDept.id,
+            semesterId: sem4.id,
+            shift: Shift.DAY,
+        },
+        {
+            loginId: "654324",
+            roll: "654324",
+            registrationNo: "1502345681",
+            name: "Nusrat Jahan Mim",
+            email: "nusrat.mim.student@fpi.edu.bd",
+            gender: Gender.FEMALE,
+            phone: "+8801812345604",
+            address: "Academy Road, Feni Sadar",
+            city: "Feni",
+            district: "Feni",
+            session: "2025-2026",
+            batch: "2025",
+            dob: new Date("2007-11-05"),
+            departmentId: cvtDept.id,
+            semesterId: sem2.id,
+            shift: Shift.DAY,
         },
     ];
 
@@ -87,6 +125,7 @@ export const seedStudents = async () => {
                 phone: s.phone,
                 dob: s.dob,
                 status: StudentStatus.ACTIVE,
+                shift: s.shift,
                 departmentId: s.departmentId,
                 semesterId: s.semesterId,
             },
@@ -100,6 +139,7 @@ export const seedStudents = async () => {
                 phone: s.phone,
                 dob: s.dob,
                 status: StudentStatus.ACTIVE,
+                shift: s.shift,
                 departmentId: s.departmentId,
                 semesterId: s.semesterId,
             },
@@ -127,5 +167,5 @@ export const seedStudents = async () => {
         });
     }
 
-    console.log("Students seeded successfully (2 authentic Bangladeshi BTEB students)");
+    console.log("Students seeded successfully (4 authentic Bangladeshi BTEB students across MORNING and DAY shifts)");
 };
