@@ -645,6 +645,7 @@ const verifyScan = async (
         deviceHash: string;
         latitude?: number | undefined;
         longitude?: number | undefined;
+        accuracy?: number | undefined;
     },
     ipAddress?: string | undefined
 ) => {
@@ -894,7 +895,19 @@ const verifyScan = async (
             centerLng
         );
 
-        if (distanceMeters > config.geofenceRadiusMeters) {
+        const teacherAcc =
+            session.teacherLatitude !== null &&
+            typeof session.teacherGpsAccuracy === "number"
+                ? Math.min(Math.max(0, session.teacherGpsAccuracy), 250)
+                : 0;
+        const studentAcc =
+            typeof payload.accuracy === "number"
+                ? Math.min(Math.max(0, payload.accuracy), 150)
+                : 0;
+        const effectiveRadiusMeters =
+            config.geofenceRadiusMeters + Math.round(teacherAcc + studentAcc);
+
+        if (distanceMeters > effectiveRadiusMeters) {
             await logAudit({
                 sessionId: session.id,
                 studentId: student.id,
@@ -903,13 +916,16 @@ const verifyScan = async (
                 reason: AttendanceAuditReason.OUT_OF_RANGE,
                 metadata: {
                     distanceMeters,
-                    allowedMeters: config.geofenceRadiusMeters,
+                    allowedMeters: effectiveRadiusMeters,
+                    baseRadiusMeters: config.geofenceRadiusMeters,
+                    teacherAccuracy: session.teacherGpsAccuracy ?? null,
+                    studentAccuracy: payload.accuracy ?? null,
                 },
                 ipAddress,
             });
             throw new AppError(
                 httpCode.FORBIDDEN,
-                `You are ${distanceMeters}m away from campus (allowed: ${config.geofenceRadiusMeters}m)`
+                `You are ${distanceMeters}m away from classroom (allowed: ${effectiveRadiusMeters}m)`
             );
         }
     }
@@ -1309,7 +1325,19 @@ const submitWirelessAttendance = async (
             centerLng
         );
 
-        if (distanceMeters > config.geofenceRadiusMeters) {
+        const teacherAcc =
+            session.teacherLatitude !== null &&
+            typeof session.teacherGpsAccuracy === "number"
+                ? Math.min(Math.max(0, session.teacherGpsAccuracy), 250)
+                : 0;
+        const studentAcc =
+            typeof payload.accuracy === "number"
+                ? Math.min(Math.max(0, payload.accuracy), 150)
+                : 0;
+        const effectiveRadiusMeters =
+            config.geofenceRadiusMeters + Math.round(teacherAcc + studentAcc);
+
+        if (distanceMeters > effectiveRadiusMeters) {
             await logAudit({
                 sessionId: session.id,
                 studentId: student.id,
@@ -1318,14 +1346,16 @@ const submitWirelessAttendance = async (
                 reason: AttendanceAuditReason.OUT_OF_RANGE,
                 metadata: {
                     distanceMeters,
-                    allowedMeters: config.geofenceRadiusMeters,
+                    allowedMeters: effectiveRadiusMeters,
+                    baseRadiusMeters: config.geofenceRadiusMeters,
+                    teacherAccuracy: session.teacherGpsAccuracy ?? null,
                     accuracy: payload.accuracy ?? null,
                 },
                 ipAddress,
             });
             throw new AppError(
                 httpCode.FORBIDDEN,
-                `You appear to be outside the ${config.geofenceRadiusMeters}m classroom range (${distanceMeters}m away)`
+                `You appear to be outside the ${effectiveRadiusMeters}m classroom range (${distanceMeters}m away)`
             );
         }
     }
