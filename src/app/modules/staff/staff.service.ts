@@ -316,10 +316,39 @@ const updateTeacherShift = async (
     const primaryShift: Shift | null =
         shift === TeacherShift.BOTH ? null : (shift as Shift);
 
-    return prisma.teacher.update({
-        where: { id: teacherId },
-        data: { shift, primaryShift },
-        select: { id: true, shift: true, primaryShift: true },
+    return prisma.$transaction(async (tx) => {
+        const updated = await tx.teacher.update({
+            where: { id: teacherId },
+            data: { shift, primaryShift },
+            select: { id: true, shift: true, primaryShift: true },
+        });
+
+        // Deactivate any routines and teaching assignments in the disallowed shift
+        if (shift === TeacherShift.MORNING || shift === TeacherShift.DAY) {
+            const disallowedShift =
+                shift === TeacherShift.MORNING ? Shift.DAY : Shift.MORNING;
+
+            await Promise.all([
+                tx.classRoutine.updateMany({
+                    where: {
+                        teacherId,
+                        shift: disallowedShift,
+                        isActive: true,
+                    },
+                    data: { isActive: false },
+                }),
+                tx.teachingAssignment.updateMany({
+                    where: {
+                        teacherId,
+                        shift: disallowedShift,
+                        isActive: true,
+                    },
+                    data: { isActive: false },
+                }),
+            ]);
+        }
+
+        return updated;
     });
 };
 

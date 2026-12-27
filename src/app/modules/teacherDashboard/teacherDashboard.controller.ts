@@ -4,6 +4,7 @@ import catchAsync from "../../utils/catchAsync.js";
 import sendResponse from "../../utils/sendResponse.js";
 import httpCode from "../../utils/httpStatus.js";
 import AppError from "../../error/AppError.js";
+import { getDhakaDateString } from "../attendance/attendance.utils.js";
 import { teacherDashboardService } from "./teacherDashboard.service.js";
 
 const parseShiftQuery = (raw: unknown): Shift | undefined => {
@@ -65,7 +66,7 @@ const getAttendanceSheet = catchAsync(
         const date =
             typeof req.query.date === "string" && req.query.date
                 ? req.query.date
-                : new Date().toISOString().split("T")[0]!;
+                : getDhakaDateString();
         const shift = parseShiftQuery(req.query.shift);
 
         if (!subjectAssignmentId) {
@@ -110,6 +111,7 @@ const getMarksSheet = catchAsync(
         const subjectAssignmentId = req.query.subjectAssignmentId as string;
         const examType =
             (req.query.examType as ExamType) || ExamType.MID_TERM;
+        const shift = parseShiftQuery(req.query.shift);
 
         if (!subjectAssignmentId) {
             throw new AppError(
@@ -121,7 +123,8 @@ const getMarksSheet = catchAsync(
         const result = await teacherDashboardService.getMarksSheet(
             req.user.id,
             subjectAssignmentId,
-            examType
+            examType,
+            shift
         );
         sendResponse(res, {
             status: httpCode.OK,

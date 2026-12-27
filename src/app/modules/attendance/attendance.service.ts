@@ -375,6 +375,7 @@ const getSessionLiveFeed = async (userId: string, sessionId: string) => {
             where: {
                 subjectAssignmentId: session.subjectAssignmentId,
                 date: session.date,
+                ...(sessionShiftFilter ? { shift: sessionShiftFilter } : {}),
             },
             orderBy: { scannedAt: "desc" },
         }),
@@ -572,6 +573,7 @@ const manualOverride = async (
         },
         update: {
             status: payload.status,
+            shift: student.shift,
             remarks: payload.remarks ?? null,
             sessionId: session.id,
             markedVia: AttendanceMethod.MANUAL,
@@ -584,6 +586,7 @@ const manualOverride = async (
             teacherId: teacher.id,
             academicSessionId: session.academicSessionId,
             date: session.date,
+            shift: student.shift,
             status: payload.status,
             remarks: payload.remarks ?? null,
             sessionId: session.id,
@@ -875,11 +878,20 @@ const verifyScan = async (
             );
         }
 
+        const centerLat =
+            session.teacherLatitude !== null
+                ? session.teacherLatitude
+                : config.campusLatitude;
+        const centerLng =
+            session.teacherLongitude !== null
+                ? session.teacherLongitude
+                : config.campusLongitude;
+
         const distanceMeters = haversineDistanceMeters(
             payload.latitude,
             payload.longitude,
-            config.campusLatitude,
-            config.campusLongitude
+            centerLat,
+            centerLng
         );
 
         if (distanceMeters > config.geofenceRadiusMeters) {
@@ -916,6 +928,7 @@ const verifyScan = async (
             },
             update: {
                 status: AttendanceStatus.PRESENT,
+                shift: student.shift,
                 sessionId: session.id,
                 markedVia: AttendanceMethod.QR,
                 deviceHash: payload.deviceHash,
@@ -931,6 +944,7 @@ const verifyScan = async (
                 teacherId: session.teacherId,
                 academicSessionId: session.academicSessionId,
                 date: session.date,
+                shift: student.shift,
                 status: AttendanceStatus.PRESENT,
                 sessionId: session.id,
                 markedVia: AttendanceMethod.QR,
@@ -1344,6 +1358,7 @@ const submitWirelessAttendance = async (
             },
             update: {
                 status: AttendanceStatus.PRESENT,
+                shift: student.shift,
                 sessionId: session.id,
                 markedVia: AttendanceMethod.WIRELESS_CODE,
                 deviceHash: payload.deviceHash,
@@ -1363,6 +1378,7 @@ const submitWirelessAttendance = async (
                 teacherId: session.teacherId,
                 academicSessionId: session.academicSessionId,
                 date: session.date,
+                shift: student.shift,
                 status: AttendanceStatus.PRESENT,
                 sessionId: session.id,
                 markedVia: AttendanceMethod.WIRELESS_CODE,

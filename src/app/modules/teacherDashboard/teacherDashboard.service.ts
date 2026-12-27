@@ -58,6 +58,11 @@ const getTeacherSubjectAssignments = async (
 ) => {
     const shiftFilter = resolveTeacherQueryShiftFilter(teacherShift, requestedShift);
     const shiftWhere = shiftFilter.shift ? { shift: shiftFilter.shift } : {};
+    const currentSession = await prisma.academicSession.findFirst({
+        where: { isCurrent: true, isActive: true },
+        select: { id: true },
+    });
+    const sessionWhere = currentSession ? { academicSessionId: currentSession.id } : {};
 
     const [teachingAssignments, routines] = await Promise.all([
         prisma.teachingAssignment.findMany({
@@ -77,7 +82,7 @@ const getTeacherSubjectAssignments = async (
             orderBy: { createdAt: "desc" },
         }),
         prisma.classRoutine.findMany({
-            where: { teacherId, isActive: true, ...shiftWhere },
+            where: { teacherId, isActive: true, ...shiftWhere, ...sessionWhere },
             include: {
                 room: true,
                 academicSession: {
@@ -168,14 +173,37 @@ const getTeacherSubjectAssignments = async (
 
 const assertTeacherAssignedToClass = async (
     teacherId: string,
-    subjectAssignmentId: string
+    teacherShift: TeacherShift,
+    subjectAssignmentId: string,
+    requestedShift?: Shift
 ) => {
-    const [ta, routine, subjectAssignment] = await Promise.all([
-        prisma.teachingAssignment.findFirst({
-            where: { teacherId, subjectAssignmentId, isActive: true },
+    const teacherAllowedShifts = resolveTeacherAllowedShifts(teacherShift);
+    if (requestedShift) {
+        assertTeacherShiftAccess(
+            teacherShift,
+            requestedShift,
+            "access class data for another shift"
+        );
+    }
+
+    const [teachingAssignments, routines, subjectAssignment] = await Promise.all([
+        prisma.teachingAssignment.findMany({
+            where: {
+                teacherId,
+                subjectAssignmentId,
+                isActive: true,
+                shift: { in: teacherAllowedShifts },
+            },
+            select: { shift: true },
         }),
-        prisma.classRoutine.findFirst({
-            where: { teacherId, subjectAssignmentId, isActive: true },
+        prisma.classRoutine.findMany({
+            where: {
+                teacherId,
+                subjectAssignmentId,
+                isActive: true,
+                shift: { in: teacherAllowedShifts },
+            },
+            select: { shift: true },
         }),
         prisma.subjectAssignment.findUnique({
             where: { id: subjectAssignmentId },
@@ -191,14 +219,30 @@ const assertTeacherAssignedToClass = async (
         throw new AppError(httpCode.NOT_FOUND, "Subject assignment not found");
     }
 
-    if (!ta && !routine) {
+    const assignedShifts = Array.from(
+        new Set<Shift>([
+            ...teachingAssignments.map((ta) => ta.shift),
+            ...routines.map((r) => r.shift),
+        ])
+    );
+
+    if (assignedShifts.length === 0) {
         throw new AppError(
             httpCode.FORBIDDEN,
             "You are not assigned to teach this class"
         );
     }
 
-    return subjectAssignment;
+    if (requestedShift && !assignedShifts.includes(requestedShift)) {
+        throw new AppError(
+            httpCode.FORBIDDEN,
+            `Shift isolation violation: You are not assigned to teach this class in ${requestedShift} shift`
+        );
+    }
+
+    const effectiveShifts = requestedShift ? [requestedShift] : assignedShifts;
+
+    return { subjectAssignment, allowedShifts: effectiveShifts };
 };
 
 const getTeacherOverview = async (userId: string, requestedShift?: Shift) => {
@@ -428,14 +472,12 @@ const getClassStudents = async (
     requestedShift?: Shift
 ) => {
     const teacher = await resolveTeacherProfile(userId);
-    const subjectAssignment = await assertTeacherAssignedToClass(
+    const { subjectAssignment, allowedShifts } = await assertTeacherAssignedToClass(
         teacher.id,
-        subjectAssignmentId
+        teacher.shift,
+        subjectAssignmentId,
+        requestedShift
     );
-    const shiftFilter = resolveTeacherQueryShiftFilter(teacher.shift, requestedShift);
-    const allowedShifts = shiftFilter.shift
-        ? [shiftFilter.shift]
-        : resolveTeacherAllowedShifts(teacher.shift);
 
     const students = await prisma.student.findMany({
         where: {
@@ -487,14 +529,12 @@ const getAttendanceSheet = async (
     requestedShift?: Shift
 ) => {
     const teacher = await resolveTeacherProfile(userId);
-    const subjectAssignment = await assertTeacherAssignedToClass(
+    const { subjectAssignment, allowedShifts } = await assertTeacherAssignedToClass(
         teacher.id,
-        subjectAssignmentId
+        teacher.shift,
+        subjectAssignmentId,
+        requestedShift
     );
-    const shiftFilter = resolveTeacherQueryShiftFilter(teacher.shift, requestedShift);
-    const allowedShifts = shiftFilter.shift
-        ? [shiftFilter.shift]
-        : resolveTeacherAllowedShifts(teacher.shift);
 
     const [students, existingRecords, historyRaw] = await Promise.all([
         prisma.student.findMany({
@@ -576,7 +616,11 @@ const saveAttendance = async (
     }
 
     const teacher = await resolveTeacherProfile(userId);
-    await assertTeacherAssignedToClass(teacher.id, payload.subjectAssignmentId);
+    const { allowedShifts } = await assertTeacherAssignedToClass(
+        teacher.id,
+        teacher.shift,
+        payload.subjectAssignmentId
+    );
 
     const studentIds = payload.records.map((r) => r.studentId);
     const students = await prisma.student.findMany({
@@ -591,6 +635,12 @@ const saveAttendance = async (
             s.shift,
             "mark attendance for students in another shift"
         );
+        if (!allowedShifts.includes(s.shift)) {
+            throw new AppError(
+                httpCode.FORBIDDEN,
+                `Shift isolation violation: You are not assigned to teach this subject in ${s.shift} shift`
+            );
+        }
     }
 
     const currentSession = await prisma.academicSession.findFirst({
@@ -640,12 +690,15 @@ const saveAttendance = async (
 const getMarksSheet = async (
     userId: string,
     subjectAssignmentId: string,
-    examType: ExamType
+    examType: ExamType,
+    requestedShift?: Shift
 ) => {
     const teacher = await resolveTeacherProfile(userId);
-    const subjectAssignment = await assertTeacherAssignedToClass(
+    const { subjectAssignment, allowedShifts } = await assertTeacherAssignedToClass(
         teacher.id,
-        subjectAssignmentId
+        teacher.shift,
+        subjectAssignmentId,
+        requestedShift
     );
 
     const [students, existingMarks] = await Promise.all([
@@ -653,6 +706,7 @@ const getMarksSheet = async (
             where: {
                 departmentId: subjectAssignment.departmentId,
                 semesterId: subjectAssignment.semesterId,
+                shift: { in: allowedShifts },
                 status: { notIn: INACTIVE_STUDENT_STATUSES },
             },
             select: {
@@ -661,6 +715,7 @@ const getMarksSheet = async (
                 roll: true,
                 registrationNo: true,
                 session: true,
+                shift: true,
             },
             orderBy: [{ roll: "asc" }, { name: "asc" }],
         }),
@@ -668,6 +723,9 @@ const getMarksSheet = async (
             where: {
                 subjectAssignmentId,
                 examType,
+                student: {
+                    shift: { in: allowedShifts },
+                },
             },
         }),
     ]);
@@ -726,7 +784,31 @@ const saveMarks = async (
     }
 
     const teacher = await resolveTeacherProfile(userId);
-    await assertTeacherAssignedToClass(teacher.id, payload.subjectAssignmentId);
+    const { allowedShifts } = await assertTeacherAssignedToClass(
+        teacher.id,
+        teacher.shift,
+        payload.subjectAssignmentId
+    );
+
+    const studentIds = payload.entries.map((e) => e.studentId);
+    const targetStudents = await prisma.student.findMany({
+        where: { id: { in: studentIds } },
+        select: { id: true, shift: true },
+    });
+
+    for (const s of targetStudents) {
+        assertTeacherShiftAccess(
+            teacher.shift,
+            s.shift,
+            "enter marks for students in another shift"
+        );
+        if (!allowedShifts.includes(s.shift)) {
+            throw new AppError(
+                httpCode.FORBIDDEN,
+                `Shift isolation violation: You are not assigned to enter marks for ${s.shift} shift in this subject`
+            );
+        }
+    }
 
     const currentSession = await prisma.academicSession.findFirst({
         where: { isCurrent: true },

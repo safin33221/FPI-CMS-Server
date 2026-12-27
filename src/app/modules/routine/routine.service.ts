@@ -7,6 +7,7 @@ import httpCode from "../../utils/httpStatus.js";
 import {
     assertTeacherShiftAccess,
     filterRoutinesByStudentShift,
+    inferShiftFromStartTime,
     resolveTeacherQueryShiftFilter,
 } from "../../utils/timeAndShift.js";
 
@@ -73,6 +74,15 @@ const verifyPayload = (payload: RoutinePayload): ValidRoutinePayload => {
             "End time must be later than start time"
         );
     }
+    const inferredShift = inferShiftFromStartTime(payload.startTime);
+    if (inferredShift && inferredShift !== payload.shift) {
+        throw new AppError(
+            httpCode.BAD_REQUEST,
+            payload.shift === Shift.MORNING
+                ? `Shift mismatch: MORNING shift classes must start before 13:15 (got ${payload.startTime})`
+                : `Shift mismatch: DAY shift classes must start at or after 13:15 (got ${payload.startTime})`
+        );
+    }
     return payload as ValidRoutinePayload;
 };
 
@@ -90,18 +100,24 @@ const getDepartmentId = async (userId: string) => {
     return teacher.departmentId;
 };
 
-const assertNoConflict = async (payload: Required<RoutinePayload>) => {
+const assertNoConflict = async (
+    payload: Required<RoutinePayload>,
+    cohort: { departmentId: string; semesterId: string }
+) => {
     const candidates = await prisma.classRoutine.findMany({
         where: {
+            academicSessionId: payload.academicSessionId,
             day: payload.day,
             isActive: true,
             OR: [
                 { teacherId: payload.teacherId },
                 { roomId: payload.roomId },
                 {
-                    subjectAssignmentId: payload.subjectAssignmentId,
-                    academicSessionId: payload.academicSessionId,
                     shift: payload.shift,
+                    subjectAssignment: {
+                        departmentId: cohort.departmentId,
+                        semesterId: cohort.semesterId,
+                    },
                 },
             ],
         },
@@ -142,7 +158,7 @@ const assertNoConflict = async (payload: Required<RoutinePayload>) => {
 
     throw new AppError(
         httpCode.CONFLICT,
-        `Subject conflict: ${conflict.subjectAssignment.subject.name} is already scheduled on ${conflict.day} from ${conflict.startTime} to ${conflict.endTime}`
+        `Class conflict: ${conflict.subjectAssignment.department.name} Semester ${conflict.subjectAssignment.semester.number} (${conflict.shift} shift) already has ${conflict.subjectAssignment.subject.name} scheduled on ${conflict.day} from ${conflict.startTime} to ${conflict.endTime}`
     );
 };
 
@@ -254,7 +270,10 @@ const createRoutine = async (
         },
     });
 
-    await assertNoConflict(payload);
+    await assertNoConflict(payload, {
+        departmentId: assignment.departmentId,
+        semesterId: assignment.semesterId,
+    });
     const created = await prisma.classRoutine.create({
         data: payload,
         include: routineInclude,
@@ -288,6 +307,14 @@ const getRoutines = async (
 ) => {
     const whereClause: Prisma.ClassRoutineWhereInput = { isActive: true };
 
+    const currentSession = await prisma.academicSession.findFirst({
+        where: { isCurrent: true, isActive: true },
+        select: { id: true },
+    });
+    if (currentSession) {
+        whereClause.academicSessionId = currentSession.id;
+    }
+
     if (filter.day) {
         whereClause.day = filter.day;
     }
@@ -309,9 +336,13 @@ const getRoutines = async (
     } else if (user.role === Role.STUDENT) {
         const student = await prisma.student.findUnique({
             where: { userId: user.id },
+            include: { semester: { select: { number: true } } },
         });
         if (!student) {
             throw new AppError(httpCode.NOT_FOUND, "Student profile not found");
+        }
+        if (student.semester.number === 8) {
+            return [];
         }
         studentShift = student.shift;
         whereClause.shift = student.shift;
@@ -380,8 +411,12 @@ const deleteRoutine = async (
             id,
             ...(departmentId ? { subjectAssignment: { departmentId } } : {}),
         },
-        include: {
-            teacher: { select: { primaryShift: true } },
+        select: {
+            id: true,
+            day: true,
+            shift: true,
+            startTime: true,
+            endTime: true,
         },
     });
 
@@ -392,8 +427,7 @@ const deleteRoutine = async (
     if (
         allowedShifts &&
         allowedShifts.length === 1 &&
-        routine.teacher.primaryShift &&
-        !allowedShifts.includes(routine.teacher.primaryShift)
+        !allowedShifts.includes(routine.shift)
     ) {
         throw new AppError(
             httpCode.FORBIDDEN,

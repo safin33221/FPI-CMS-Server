@@ -146,6 +146,7 @@ const getStudentOverview = async (userId: string) => {
                   where: {
                       isActive: true,
                       shift: student.shift,
+                      ...(currentSession ? { academicSessionId: currentSession.id } : {}),
                       subjectAssignment: {
                           departmentId: student.departmentId,
                           semesterId: student.semesterId,
@@ -311,6 +312,10 @@ const getStudentOverview = async (userId: string) => {
 
 const getStudentSubjects = async (userId: string) => {
     const student = await resolveStudentProfile(userId);
+    const currentSession = await prisma.academicSession.findFirst({
+        where: { isCurrent: true, isActive: true },
+        select: { id: true },
+    });
 
     const [subjectAssignments, attendanceRecords, marks] = await Promise.all([
         prisma.subjectAssignment.findMany({
@@ -339,6 +344,7 @@ const getStudentSubjects = async (userId: string) => {
                     where: {
                         isActive: true,
                         shift: student.shift,
+                        ...(currentSession ? { academicSessionId: currentSession.id } : {}),
                     },
                     include: { room: true },
                     orderBy: [{ day: "asc" }, { startTime: "asc" }],
