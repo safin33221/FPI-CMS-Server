@@ -869,25 +869,50 @@ const verifyScan = async (
         );
     }
 
-    // 6. Optional primary device binding check
+    // 6. Strict 1 Account <-> 1 Primary Device binding check (across all semesters/departments)
     const config = await getOrCreateConfig();
-    if (
-        config.strictDeviceBinding &&
-        student.boundDeviceHash &&
-        student.boundDeviceHash !== payload.deviceHash
-    ) {
-        await logAudit({
-            sessionId: session.id,
-            studentId: student.id,
-            userId,
-            deviceHash: payload.deviceHash,
-            reason: AttendanceAuditReason.DEVICE_MISMATCH,
-            ipAddress,
+    if (config.strictDeviceBinding) {
+        if (
+            student.boundDeviceHash &&
+            student.boundDeviceHash !== payload.deviceHash
+        ) {
+            await logAudit({
+                sessionId: session.id,
+                studentId: student.id,
+                userId,
+                deviceHash: payload.deviceHash,
+                reason: AttendanceAuditReason.DEVICE_MISMATCH,
+                ipAddress,
+            });
+            throw new AppError(
+                httpCode.FORBIDDEN,
+                "Unrecognized device. Ask your teacher or admin to reset your bound device."
+            );
+        }
+
+        const otherStudentOnDevice = await prisma.student.findFirst({
+            where: {
+                boundDeviceHash: payload.deviceHash,
+                id: { not: student.id },
+            },
+            select: { id: true },
         });
-        throw new AppError(
-            httpCode.FORBIDDEN,
-            "Unrecognized device. Ask your teacher or admin to reset your bound device."
-        );
+
+        if (otherStudentOnDevice) {
+            await logAudit({
+                sessionId: session.id,
+                studentId: student.id,
+                userId,
+                deviceHash: payload.deviceHash,
+                reason: AttendanceAuditReason.DEVICE_COLLISION,
+                metadata: { boundOwnerStudentId: otherStudentOnDevice.id },
+                ipAddress,
+            });
+            throw new AppError(
+                httpCode.FORBIDDEN,
+                "This device is already bound to another student account. One device cannot mark attendance for multiple students."
+            );
+        }
     }
 
     // 7. Optional Campus Geofencing
@@ -1299,25 +1324,50 @@ const submitWirelessAttendance = async (
         );
     }
 
-    // 5. 1 Account = 1 Primary Device (no biometrics)
+    // 5. Strict 1 Account <-> 1 Primary Device (across all semesters/departments)
     const config = await getOrCreateConfig();
-    if (
-        config.strictDeviceBinding &&
-        student.boundDeviceHash &&
-        student.boundDeviceHash !== payload.deviceHash
-    ) {
-        await logAudit({
-            sessionId: session.id,
-            studentId: student.id,
-            userId,
-            deviceHash: payload.deviceHash,
-            reason: AttendanceAuditReason.DEVICE_MISMATCH,
-            ipAddress,
+    if (config.strictDeviceBinding) {
+        if (
+            student.boundDeviceHash &&
+            student.boundDeviceHash !== payload.deviceHash
+        ) {
+            await logAudit({
+                sessionId: session.id,
+                studentId: student.id,
+                userId,
+                deviceHash: payload.deviceHash,
+                reason: AttendanceAuditReason.DEVICE_MISMATCH,
+                ipAddress,
+            });
+            throw new AppError(
+                httpCode.FORBIDDEN,
+                "Account is locked to another device. Ask your teacher or admin to reset your device."
+            );
+        }
+
+        const otherStudentOnDevice = await prisma.student.findFirst({
+            where: {
+                boundDeviceHash: payload.deviceHash,
+                id: { not: student.id },
+            },
+            select: { id: true },
         });
-        throw new AppError(
-            httpCode.FORBIDDEN,
-            "Account is locked to another device. Ask your teacher or admin to reset your device."
-        );
+
+        if (otherStudentOnDevice) {
+            await logAudit({
+                sessionId: session.id,
+                studentId: student.id,
+                userId,
+                deviceHash: payload.deviceHash,
+                reason: AttendanceAuditReason.DEVICE_COLLISION,
+                metadata: { boundOwnerStudentId: otherStudentOnDevice.id },
+                ipAddress,
+            });
+            throw new AppError(
+                httpCode.FORBIDDEN,
+                "This device is already bound to another student account. One device cannot mark attendance for multiple students."
+            );
+        }
     }
 
     // 6. Teacher-Centered GPS Geofencing

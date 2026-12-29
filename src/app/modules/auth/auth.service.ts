@@ -217,6 +217,35 @@ const login = async (data: {
             );
         }
 
+        if (strict) {
+            const deviceOwner = await prisma.student.findFirst({
+                where: {
+                    boundDeviceHash: data.deviceHash,
+                    id: { not: user.student.id },
+                },
+                select: { id: true },
+            });
+
+            if (deviceOwner) {
+                await prisma.attendanceAuditLog
+                    .create({
+                        data: {
+                            studentId: user.student.id,
+                            userId: user.id,
+                            deviceHash: data.deviceHash,
+                            reason: "DEVICE_COLLISION",
+                            metadata: { boundOwnerStudentId: deviceOwner.id },
+                        },
+                    })
+                    .catch(() => {});
+
+                throw new AppError(
+                    httpCode.FORBIDDEN,
+                    "This device is already bound to another student account. One device cannot be used for multiple students."
+                );
+            }
+        }
+
         if (!user.student.boundDeviceHash) {
             await prisma.student.update({
                 where: { id: user.student.id },
