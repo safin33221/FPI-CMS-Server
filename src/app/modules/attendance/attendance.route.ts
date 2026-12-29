@@ -6,37 +6,43 @@ import { attendanceController } from "./attendance.controller.js";
 
 const router: Router = Router();
 
+const TEACHING_ROLES = [
+    Role.TEACHER,
+    Role.CHIEF_INSTRUCTOR,
+    Role.DEPARTMENT_HEAD,
+];
+
 router.use(authenticate);
 
-// Teacher QR session lifecycle
+// Teacher / Leader QR session lifecycle (for classes they personally teach)
 router.post(
     "/sessions/start",
-    authorize(Role.TEACHER),
+    authorize(...TEACHING_ROLES),
     attendanceController.startSession
 );
 router.get(
     "/sessions/:sessionId/token",
-    authorize(Role.TEACHER),
+    authorize(...TEACHING_ROLES),
     attendanceController.getQrToken
 );
 router.get(
     "/sessions/:sessionId/live-code",
-    authorize(Role.TEACHER),
+    authorize(...TEACHING_ROLES),
     attendanceController.getQrToken
 );
 router.get(
     "/sessions/:sessionId/live",
-    authorize(Role.TEACHER),
+    authorize(...TEACHING_ROLES),
     attendanceController.getLiveFeed
 );
 router.patch(
     "/sessions/:sessionId/status",
-    authorize(Role.TEACHER),
+    authorize(...TEACHING_ROLES),
     attendanceController.updateSessionStatus
 );
 router.patch(
     "/sessions/:sessionId/manual",
-    authorize(Role.TEACHER),
+    authorize(...TEACHING_ROLES),
     attendanceController.manualOverride
 );
 
@@ -73,7 +79,7 @@ router.post(
 // Geofence & QR security configuration
 router.get(
     "/config",
-    authorize(Role.ADMIN, Role.PRINCIPAL, Role.TEACHER, Role.STUDENT),
+    authorize(Role.ADMIN, Role.PRINCIPAL, ...TEACHING_ROLES, Role.STUDENT),
     attendanceController.getConfig
 );
 router.patch(

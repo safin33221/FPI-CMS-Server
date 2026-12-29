@@ -7,6 +7,7 @@ import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import httpCode from "../../utils/httpStatus.js";
 import { Role, Shift, TeacherShift } from "@prisma/client";
+import { getLeadershipScope } from "../../utils/departmentScope.js";
 
 const STAFF_ROLES: Role[] = [
     "ADMIN",
@@ -208,49 +209,61 @@ const getAllStaff = async () => {
     });
 };
 
-const getDepartmentTeachers = async (departmentHeadId: string) => {
-    // Department Head-এর department বের করা
-    const departmentHead = await prisma.teacher.findUnique({
-        where: {
-            userId: departmentHeadId,
-        },
-        select: {
-            departmentId: true,
-        },
-    });
+const getDepartmentTeachers = async (actor: { id: string; role: string }) => {
+    const where: any = {};
 
-    if (!departmentHead?.departmentId) {
-        throw new Error("Department not found for this department head.");
+    if (
+        actor.role === Role.DEPARTMENT_HEAD ||
+        actor.role === Role.CHIEF_INSTRUCTOR
+    ) {
+        const scope = await getLeadershipScope(actor.id, actor.role);
+        if (!scope.unbounded) {
+            where.departmentId = scope.departmentId;
+            if (scope.allowedShifts.length === 1 && scope.allowedShifts[0]) {
+                where.shift = {
+                    in: [
+                        scope.allowedShifts[0] as unknown as TeacherShift,
+                        TeacherShift.BOTH,
+                    ],
+                };
+            }
+        }
+    } else if (actor.role === Role.TEACHER) {
+        const teacher = await prisma.teacher.findUnique({
+            where: { userId: actor.id },
+            select: { departmentId: true, shift: true },
+        });
+        if (!teacher?.departmentId) {
+            throw new AppError(
+                httpCode.NOT_FOUND,
+                "Department not found for this teacher."
+            );
+        }
+        where.departmentId = teacher.departmentId;
+        if (teacher.shift !== TeacherShift.BOTH) {
+            where.shift = { in: [teacher.shift, TeacherShift.BOTH] };
+        }
     }
 
-    // ঐ department-এর সব teacher
     return prisma.teacher.findMany({
-        where: {
-            departmentId: departmentHead.departmentId,
-
-        },
+        where,
         include: {
             user: {
                 select: {
                     name: true,
                     loginId: true,
                     email: true,
-                    phone: true
-                }
+                    phone: true,
+                    role: true,
+                },
             },
             department: {
                 select: {
                     name: true,
-                    code: true
-                }
-            }
-        }
-
-
-
-        // orderBy: {
-        //     name: "asc",
-        // },
+                    code: true,
+                },
+            },
+        },
     });
 };
 

@@ -303,6 +303,7 @@ const getRoutines = async (
         departmentId?: string | undefined;
         day?: Weekday | undefined;
         shift?: Shift | undefined;
+        mine?: boolean | undefined;
     }
 ) => {
     const whereClause: Prisma.ClassRoutineWhereInput = { isActive: true };
@@ -321,7 +322,11 @@ const getRoutines = async (
 
     let studentShift: Shift | null = null;
 
-    if (user.role === Role.TEACHER) {
+    const isTeachingLeader =
+        user.role === Role.DEPARTMENT_HEAD ||
+        user.role === Role.CHIEF_INSTRUCTOR;
+
+    if (user.role === Role.TEACHER || (filter.mine && isTeachingLeader)) {
         const teacher = await prisma.teacher.findUnique({
             where: { userId: user.id },
         });

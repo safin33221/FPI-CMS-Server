@@ -1,6 +1,8 @@
+import { Role } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 
 import AppError from "../../error/AppError.js";
+import { getLeadershipScope } from "../../utils/departmentScope.js";
 import httpCode from "../../utils/httpStatus.js";
 
 const assignSubjects = async (
@@ -138,13 +140,19 @@ const getAllSubjectAssignments =
         }
 
         const where: any = {};
+        const teachingAssignmentWhere: any = { isActive: true };
 
         if (
-            user.role ===
-            "DEPARTMENT_HEAD"
+            user.role === Role.DEPARTMENT_HEAD ||
+            user.role === Role.CHIEF_INSTRUCTOR
         ) {
-            where.departmentId =
-                user.teacher?.departmentId;
+            const scope = await getLeadershipScope(user.id, user.role);
+            if (!scope.unbounded) {
+                where.departmentId = scope.departmentId;
+                if (scope.allowedShifts.length > 0) {
+                    teachingAssignmentWhere.shift = { in: scope.allowedShifts };
+                }
+            }
         }
 
         return prisma.subjectAssignment.findMany({
@@ -156,9 +164,7 @@ const getAllSubjectAssignments =
                 department: true,
 
                 teachingAssignments: {
-                    where: {
-                        isActive: true,
-                    },
+                    where: teachingAssignmentWhere,
                     include: {
                         teacher: {
                             include: {

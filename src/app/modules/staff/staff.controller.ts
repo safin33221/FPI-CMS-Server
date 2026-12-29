@@ -58,7 +58,7 @@ const getDepartmentTeachers = catchAsync(
         _next: NextFunction
     ) => {
         const result =
-            await staffService.getDepartmentTeachers(req.user.id);
+            await staffService.getDepartmentTeachers((req as any).user);
 
         sendResponse(res, {
             status: httpCode.OK,

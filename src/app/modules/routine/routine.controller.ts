@@ -19,8 +19,9 @@ const getRoutines = catchAsync(async (req: Request, res: Response, _next: NextFu
     const day = typeof req.query.day === "string" ? (req.query.day as Weekday) : undefined;
     const rawShift = typeof req.query.shift === "string" ? req.query.shift.toUpperCase() : undefined;
     const shift = rawShift === Shift.MORNING || rawShift === Shift.DAY ? (rawShift as Shift) : undefined;
+    const mine = req.query.mine === "true" || req.query.mine === "1";
     const user = (req as AuthenticatedRequest).user;
-    const result = await routineService.getRoutines(user, { semesterId, departmentId, day, shift });
+    const result = await routineService.getRoutines(user, { semesterId, departmentId, day, shift, mine });
     sendResponse(res, { status: httpCode.OK, success: true, message: "Class routines retrieved successfully", data: result });
 });
 

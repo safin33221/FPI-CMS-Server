@@ -70,11 +70,11 @@ export async function getLeadershipScope(
     }
 
     if (role === Role.DEPARTMENT_HEAD) {
-        const dept = teacher.headedDepartment ?? teacher.department;
+        const dept = teacher.headedDepartment;
         if (!dept) {
             throw new AppError(
-                httpCode.NOT_FOUND,
-                "No department associated with this Department Head account"
+                httpCode.FORBIDDEN,
+                "No Department Head assignment found for this account"
             );
         }
 

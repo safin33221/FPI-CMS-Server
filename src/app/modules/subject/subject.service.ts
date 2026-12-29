@@ -1,6 +1,7 @@
-import { Shift } from "@prisma/client";
+import { Role, Shift, TeacherShift } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
+import { getLeadershipScope } from "../../utils/departmentScope.js";
 import httpCode from "../../utils/httpStatus.js";
 import { assertTeacherShiftAccess } from "../../utils/timeAndShift.js";
 const createSubjects = async (
@@ -106,6 +107,13 @@ const getAllSubjects = async (
             teacher: {
                 select: {
                     departmentId: true,
+                    shift: true,
+                },
+            },
+            student: {
+                select: {
+                    departmentId: true,
+                    shift: true,
                 },
             },
         },
@@ -119,17 +127,39 @@ const getAllSubjects = async (
     }
 
     const where: any = {};
+    const teachingAssignmentWhere: any = { isActive: true };
 
-    if (user.role === "DEPARTMENT_HEAD") {
+    if (
+        user.role === Role.DEPARTMENT_HEAD ||
+        user.role === Role.CHIEF_INSTRUCTOR
+    ) {
+        const scope = await getLeadershipScope(user.id, user.role);
+        if (!scope.unbounded) {
+            where.departmentId = scope.departmentId;
+            if (scope.allowedShifts.length > 0) {
+                teachingAssignmentWhere.shift = { in: scope.allowedShifts };
+            }
+        }
+    } else if (user.role === Role.TEACHER) {
         if (!user.teacher) {
             throw new AppError(
                 httpCode.NOT_FOUND,
-                "Department not found"
+                "Teacher profile not found"
             );
         }
-
-        where.departmentId =
-            user.teacher.departmentId;
+        where.departmentId = user.teacher.departmentId;
+        if (user.teacher.shift !== TeacherShift.BOTH) {
+            teachingAssignmentWhere.shift = user.teacher.shift as unknown as Shift;
+        }
+    } else if (user.role === Role.STUDENT) {
+        if (!user.student) {
+            throw new AppError(
+                httpCode.NOT_FOUND,
+                "Student profile not found"
+            );
+        }
+        where.departmentId = user.student.departmentId;
+        teachingAssignmentWhere.shift = user.student.shift;
     }
 
     return prisma.subject.findMany({
@@ -145,9 +175,7 @@ const getAllSubjects = async (
                     semester: true,
 
                     teachingAssignments: {
-                        where: {
-                            isActive: true,
-                        },
+                        where: teachingAssignmentWhere,
 
                         include: {
                             teacher: {
@@ -259,19 +287,22 @@ const assignTeacher = async (
             );
         }
 
-    const departmentHead = currentUser.role === "DEPARTMENT_HEAD"
-        ? await prisma.teacher.findUnique({
-                where: { userId: currentUser.id },
-                select: { departmentId: true },
-            })
-            : null;
-
-    if (currentUser.role === "DEPARTMENT_HEAD" && !departmentHead) {
-            throw new AppError(
-                httpCode.FORBIDDEN,
-                "Department head profile not found"
-            );
+    let scopedDepartmentId: string | undefined;
+    if (
+        currentUser.role === Role.DEPARTMENT_HEAD ||
+        currentUser.role === Role.CHIEF_INSTRUCTOR
+    ) {
+        const scope = await getLeadershipScope(currentUser.id, currentUser.role);
+        if (!scope.unbounded) {
+            scopedDepartmentId = scope.departmentId;
+            if (!scope.allowedShifts.includes(shift)) {
+                throw new AppError(
+                    httpCode.FORBIDDEN,
+                    `You do not have permission to assign teachers for ${shift} shift`
+                );
+            }
         }
+    }
 
     const subjectAssignments =
         await prisma.subjectAssignment.findMany({
@@ -282,8 +313,8 @@ const assignTeacher = async (
                         : semesterId
                             ? { semesterId }
                             : {}),
-                    ...(departmentHead
-                        ? { departmentId: departmentHead.departmentId }
+                    ...(scopedDepartmentId
+                        ? { departmentId: scopedDepartmentId }
                         : {}),
                 },
                 include: {

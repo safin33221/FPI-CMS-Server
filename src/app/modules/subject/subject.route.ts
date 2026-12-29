@@ -35,7 +35,8 @@ router.post(
     authenticate,
     authorize(
         Role.ADMIN,
-        Role.DEPARTMENT_HEAD
+        Role.DEPARTMENT_HEAD,
+        Role.CHIEF_INSTRUCTOR
     ),
     subjectController.assignTeacher
 );
@@ -45,7 +46,8 @@ router.patch(
     authenticate,
     authorize(
         Role.ADMIN,
-        Role.DEPARTMENT_HEAD
+        Role.DEPARTMENT_HEAD,
+        Role.CHIEF_INSTRUCTOR
     ),
     subjectController.assignTeacher
 );

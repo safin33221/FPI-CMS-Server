@@ -24,8 +24,8 @@ router.get(
         Role.VICE_PRINCIPAL,
         Role.REGISTRAR,
         Role.DEPARTMENT_HEAD,
-        Role.TEACHER,
-        Role.STUDENT
+        Role.CHIEF_INSTRUCTOR,
+        Role.TEACHER
     ),
     staffController.getDepartmentTeachers
 );
@@ -45,8 +45,7 @@ router.get(
         Role.PRINCIPAL,
         Role.VICE_PRINCIPAL,
         Role.REGISTRAR,
-        Role.DEPARTMENT_HEAD,
-        Role.TEACHER
+        Role.DEPARTMENT_HEAD
     ),
     staffController.getAllStaff
 );
@@ -59,8 +58,7 @@ router.get(
         Role.PRINCIPAL,
         Role.VICE_PRINCIPAL,
         Role.REGISTRAR,
-        Role.DEPARTMENT_HEAD,
-        Role.TEACHER
+        Role.DEPARTMENT_HEAD
     ),
     staffController.getSingleStaff
 );

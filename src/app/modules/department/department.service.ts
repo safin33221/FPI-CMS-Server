@@ -1,4 +1,4 @@
-import { Role, SystemAuditAction } from "@prisma/client";
+import { Role, Shift, SystemAuditAction, TeacherShift } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import { recordAuditLog } from "../../utils/auditLog.js";
@@ -389,6 +389,13 @@ const updateDepartmentLeadership = async (
         nextMorningCiId === undefined ? department.morningCiId : nextMorningCiId;
     const finalDayCiId = nextDayCiId === undefined ? department.dayCiId : nextDayCiId;
 
+    if (finalMorningCiId && finalDayCiId && finalMorningCiId === finalDayCiId) {
+        throw new AppError(
+            httpCode.BAD_REQUEST,
+            "The same teacher cannot be assigned as both Morning Shift CI and Day Shift CI"
+        );
+    }
+
     const affectedTeacherIds = Array.from(
         new Set(
             [
@@ -428,8 +435,34 @@ const updateDepartmentLeadership = async (
                 });
 
                 const userUpdates: Array<Promise<unknown>> = [];
+                const teacherShiftUpdates: Array<Promise<unknown>> = [];
 
                 for (const teacher of teachers) {
+                    // Sync primaryShift & ensure teacher.shift includes their CI shift
+                    if (teacher.id === finalMorningCiId && teacher.id !== finalHeadId) {
+                        const nextShift =
+                            teacher.shift === TeacherShift.DAY
+                                ? TeacherShift.MORNING
+                                : teacher.shift;
+                        teacherShiftUpdates.push(
+                            tx.teacher.update({
+                                where: { id: teacher.id },
+                                data: { shift: nextShift, primaryShift: Shift.MORNING },
+                            })
+                        );
+                    } else if (teacher.id === finalDayCiId && teacher.id !== finalHeadId) {
+                        const nextShift =
+                            teacher.shift === TeacherShift.MORNING
+                                ? TeacherShift.DAY
+                                : teacher.shift;
+                        teacherShiftUpdates.push(
+                            tx.teacher.update({
+                                where: { id: teacher.id },
+                                data: { shift: nextShift, primaryShift: Shift.DAY },
+                            })
+                        );
+                    }
+
                     if (PROTECTED_LEADERSHIP_ROLES.has(teacher.user.role)) continue;
 
                     let targetRole: Role | null = null;
@@ -462,8 +495,8 @@ const updateDepartmentLeadership = async (
                     }
                 }
 
-                if (userUpdates.length > 0) {
-                    await Promise.all(userUpdates);
+                if (userUpdates.length > 0 || teacherShiftUpdates.length > 0) {
+                    await Promise.all([...userUpdates, ...teacherShiftUpdates]);
                 }
             }
 

@@ -100,11 +100,30 @@ const getMyProfile = async (userId: string) => {
                     teacherId: true,
                     designation: true,
                     qualification: true,
+                    shift: true,
                     primaryShift: true,
                     joiningDate: true,
                     experienceYears: true,
 
                     department: {
+                        select: {
+                            id: true,
+                            name: true,
+                        },
+                    },
+                    headedDepartment: {
+                        select: {
+                            id: true,
+                            name: true,
+                        },
+                    },
+                    morningCiDepartments: {
+                        select: {
+                            id: true,
+                            name: true,
+                        },
+                    },
+                    dayCiDepartments: {
                         select: {
                             id: true,
                             name: true,

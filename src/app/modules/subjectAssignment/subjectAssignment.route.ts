@@ -20,7 +20,8 @@ router.get(
     authenticate,
     authorize(
         Role.ADMIN,
-        Role.DEPARTMENT_HEAD
+        Role.DEPARTMENT_HEAD,
+        Role.CHIEF_INSTRUCTOR
     ),
     subjectAssignmentController.getAllSubjectAssignments
 );
@@ -30,7 +31,8 @@ router.get(
     authenticate,
     authorize(
         Role.ADMIN,
-        Role.DEPARTMENT_HEAD
+        Role.DEPARTMENT_HEAD,
+        Role.CHIEF_INSTRUCTOR
     ),
     subjectAssignmentController.getSingleSubjectAssignment
 );

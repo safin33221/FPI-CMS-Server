@@ -1,4 +1,4 @@
-import { Shift, StudentStatus, Weekday } from "@prisma/client";
+import { Shift, StudentStatus, TeacherShift, Weekday } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import AppError from "../../error/AppError.js";
 import { getLeadershipScope } from "../../utils/departmentScope.js";
@@ -52,14 +52,15 @@ const getDepartmentHeadOverview = async (
     const departmentId = department.id;
     const studentShiftFilter = { in: effectiveShifts };
     const isSingleShiftFilter = effectiveShifts.length === 1;
-    const teacherShiftWhere = isSingleShiftFilter
+    const singleShift = isSingleShiftFilter ? effectiveShifts[0] : undefined;
+    const teacherShiftWhere = singleShift
         ? {
-              OR: [
-                  { primaryShift: { in: effectiveShifts } },
-                  { primaryShift: null },
-              ],
+              shift: {
+                  in: [singleShift as unknown as TeacherShift, TeacherShift.BOTH],
+              },
           }
         : {};
+    const routineShiftWhere = { shift: { in: effectiveShifts } };
 
     const [
         currentSession,
@@ -104,8 +105,12 @@ const getDepartmentHeadOverview = async (
                 },
                 _count: {
                     select: {
-                        teachingAssignments: { where: { isActive: true } },
-                        routines: { where: { isActive: true } },
+                        teachingAssignments: {
+                            where: { isActive: true, ...routineShiftWhere },
+                        },
+                        routines: {
+                            where: { isActive: true, ...routineShiftWhere },
+                        },
                     },
                 },
             },
@@ -117,8 +122,12 @@ const getDepartmentHeadOverview = async (
             include: {
                 _count: {
                     select: {
-                        teachingAssignments: { where: { isActive: true } },
-                        routines: { where: { isActive: true } },
+                        teachingAssignments: {
+                            where: { isActive: true, ...routineShiftWhere },
+                        },
+                        routines: {
+                            where: { isActive: true, ...routineShiftWhere },
+                        },
                     },
                 },
             },
@@ -140,7 +149,7 @@ const getDepartmentHeadOverview = async (
             where: {
                 isActive: true,
                 subjectAssignment: { departmentId },
-                ...(isSingleShiftFilter ? { teacher: teacherShiftWhere } : {}),
+                ...routineShiftWhere,
             },
             include: {
                 subjectAssignment: {

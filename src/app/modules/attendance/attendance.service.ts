@@ -218,6 +218,29 @@ const startOrResumeSession = async (
         orderBy: { createdAt: "desc" },
     });
 
+    // Ensure no duplicate/stale ACTIVE or PAUSED sessions remain open for this teacher or class+shift
+    await prisma.attendanceSession.updateMany({
+        where: {
+            ...(session ? { id: { not: session.id } } : {}),
+            status: {
+                in: [AttendanceSessionStatus.ACTIVE, AttendanceSessionStatus.PAUSED],
+            },
+            OR: [
+                { teacherId: teacher.id },
+                { conductedByTeacherId: teacher.id },
+                {
+                    subjectAssignmentId: payload.subjectAssignmentId,
+                    date: targetDate,
+                    shift: resolvedShift,
+                },
+            ],
+        },
+        data: {
+            status: AttendanceSessionStatus.ENDED,
+            endedAt: new Date(),
+        },
+    });
+
     const gpsUpdate =
         typeof payload.latitude === "number" && typeof payload.longitude === "number"
             ? {

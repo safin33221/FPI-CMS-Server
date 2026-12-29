@@ -6,7 +6,10 @@ import { teacherDashboardController } from "./teacherDashboard.controller.js";
 
 const router: Router = Router();
 
-router.use(authenticate, authorize(Role.TEACHER));
+router.use(
+    authenticate,
+    authorize(Role.TEACHER, Role.CHIEF_INSTRUCTOR, Role.DEPARTMENT_HEAD)
+);
 
 router.get("/overview", teacherDashboardController.getOverview);
 router.get("/classes", teacherDashboardController.getClasses);
