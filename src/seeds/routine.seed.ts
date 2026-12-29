@@ -9,14 +9,14 @@ const WORKING_DAYS: Weekday[] = [
     Weekday.THURSDAY,
 ];
 
-// Morning Shift 45-minute periods (08:00 - 13:15)
+// Morning Shift 45-minute periods (08:00 - 13:15, BTEB 1st Shift)
 const MORNING_THEORY_SLOTS = [
     { start: "08:00", end: "08:45" },
     { start: "08:45", end: "09:30" },
     { start: "09:30", end: "10:15" },
     { start: "10:15", end: "11:00" },
-    { start: "11:15", end: "12:00" },
-    { start: "12:00", end: "12:45" },
+    { start: "11:00", end: "11:45" },
+    { start: "11:45", end: "12:30" },
     { start: "12:30", end: "13:15" },
 ];
 
@@ -52,8 +52,11 @@ export const seedRoutines = async () => {
         throw new Error("Current academic session not found");
     }
 
-    // Clear existing routines for current session so re-seeding is clean
+    // Clear existing routines & teaching assignments for current session so re-seeding is clean
     await prisma.classRoutine.deleteMany({
+        where: { academicSessionId: currentSession.id },
+    });
+    await prisma.teachingAssignment.deleteMany({
         where: { academicSessionId: currentSession.id },
     });
 
