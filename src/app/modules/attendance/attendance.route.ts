@@ -40,6 +40,11 @@ router.patch(
     authorize(...TEACHING_ROLES),
     attendanceController.updateSessionStatus
 );
+router.post(
+    "/sessions/:sessionId/status",
+    authorize(...TEACHING_ROLES),
+    attendanceController.updateSessionStatus
+);
 router.patch(
     "/sessions/:sessionId/manual",
     authorize(...TEACHING_ROLES),

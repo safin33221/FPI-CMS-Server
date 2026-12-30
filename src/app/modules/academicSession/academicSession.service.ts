@@ -54,7 +54,7 @@ const createAcademicSession = async (payload: CreateAcademicSessionPayload) => {
     if (!payload.name || !payload.name.trim()) {
         throw new AppError(
             httpCode.BAD_REQUEST,
-            "শিক্ষাবর্ষের নাম আবশ্যক (e.g. 2024-2025)"
+            "Academic session name is required (e.g. 2024-2025)"
         );
     }
 
@@ -86,7 +86,7 @@ const createAcademicSession = async (payload: CreateAcademicSessionPayload) => {
     }
 
     // In polytechnic institutes, multiple sessions run concurrently (e.g. 2021-22, 2022-23, 2023-24, 2024-25).
-    // All added sessions default to isActive: true (Running / সক্রিয়).
+    // All added sessions default to isActive: true (Running / Active).
     const count = await prisma.academicSession.count();
     const isCurrent = payload.isCurrent ?? (count === 0);
 

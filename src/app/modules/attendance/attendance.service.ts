@@ -3,6 +3,7 @@ import {
     AttendanceMethod,
     AttendanceSessionStatus,
     AttendanceStatus,
+    Prisma,
     Role,
     Shift,
     StudentStatus,
@@ -29,6 +30,69 @@ import {
     verifyLive4DigitCode,
     verifyQrToken,
 } from "./attendance.utils.js";
+
+const SESSION_INACTIVITY_TIMEOUT_MS = 25_000;
+const HEARTBEAT_WRITE_INTERVAL_MS = 5_000;
+
+const isSessionStale = (session: {
+    status: AttendanceSessionStatus;
+    updatedAt: Date;
+}): boolean =>
+    (session.status === AttendanceSessionStatus.ACTIVE ||
+        session.status === AttendanceSessionStatus.PAUSED) &&
+    Date.now() - session.updatedAt.getTime() > SESSION_INACTIVITY_TIMEOUT_MS;
+
+const expireStaleSessions = async (
+    filter?: Prisma.AttendanceSessionWhereInput
+) => {
+    const cutoff = new Date(Date.now() - SESSION_INACTIVITY_TIMEOUT_MS);
+    await prisma.attendanceSession.updateMany({
+        where: {
+            ...filter,
+            status: {
+                in: [
+                    AttendanceSessionStatus.ACTIVE,
+                    AttendanceSessionStatus.PAUSED,
+                ],
+            },
+            updatedAt: { lt: cutoff },
+        },
+        data: {
+            status: AttendanceSessionStatus.ENDED,
+            endedAt: new Date(),
+        },
+    });
+};
+
+const touchSessionHeartbeat = async (session: {
+    id: string;
+    status: AttendanceSessionStatus;
+    updatedAt: Date;
+}) => {
+    if (
+        session.status !== AttendanceSessionStatus.ACTIVE &&
+        session.status !== AttendanceSessionStatus.PAUSED
+    ) {
+        return;
+    }
+    if (Date.now() - session.updatedAt.getTime() < HEARTBEAT_WRITE_INTERVAL_MS) {
+        return;
+    }
+    await prisma.attendanceSession.updateMany({
+        where: {
+            id: session.id,
+            status: {
+                in: [
+                    AttendanceSessionStatus.ACTIVE,
+                    AttendanceSessionStatus.PAUSED,
+                ],
+            },
+        },
+        data: {
+            updatedAt: new Date(),
+        },
+    });
+};
 
 const getOrCreateConfig = async () => {
     return prisma.attendanceConfig.upsert({
@@ -203,6 +267,19 @@ const startOrResumeSession = async (
         "start an attendance session in another shift"
     );
 
+    // Expire any stale sessions for this teacher or class+shift before starting/resuming
+    await expireStaleSessions({
+        OR: [
+            { teacherId: teacher.id },
+            { conductedByTeacherId: teacher.id },
+            {
+                subjectAssignmentId: payload.subjectAssignmentId,
+                date: targetDate,
+                shift: resolvedShift,
+            },
+        ],
+    });
+
     // Resume an existing ACTIVE or PAUSED session for today's class if one exists
     let session = await prisma.attendanceSession.findFirst({
         where: {
@@ -341,6 +418,8 @@ const getQrToken = async (userId: string, sessionId: string) => {
         };
     }
 
+    await touchSessionHeartbeat(session);
+
     return {
         status: session.status,
         qr: buildTokenPayload(
@@ -374,6 +453,8 @@ const getSessionLiveFeed = async (userId: string, sessionId: string) => {
     if (!session || !isSessionConductor(session, teacher.id)) {
         throw new AppError(httpCode.NOT_FOUND, "Attendance session not found");
     }
+
+    await touchSessionHeartbeat(session);
 
     const sessionShiftFilter = normalizeShiftValue(session.shift);
 
@@ -494,6 +575,18 @@ const updateSessionStatus = async (
 
     if (!session || !isSessionConductor(session, teacher.id)) {
         throw new AppError(httpCode.NOT_FOUND, "Attendance session not found");
+    }
+
+    if (
+        session.status === AttendanceSessionStatus.ENDED &&
+        status === AttendanceSessionStatus.ENDED
+    ) {
+        return {
+            id: session.id,
+            status: session.status,
+            pausedAt: session.pausedAt,
+            endedAt: session.endedAt,
+        };
     }
 
     if (
@@ -723,6 +816,25 @@ const verifyScan = async (
 
     if (!session) {
         throw new AppError(httpCode.NOT_FOUND, "Attendance session not found");
+    }
+
+    if (isSessionStale(session)) {
+        await prisma.attendanceSession.updateMany({
+            where: {
+                id: session.id,
+                status: {
+                    in: [
+                        AttendanceSessionStatus.ACTIVE,
+                        AttendanceSessionStatus.PAUSED,
+                    ],
+                },
+            },
+            data: {
+                status: AttendanceSessionStatus.ENDED,
+                endedAt: new Date(),
+            },
+        });
+        session.status = AttendanceSessionStatus.ENDED;
     }
 
     // 1. Check session is ACTIVE
@@ -1064,6 +1176,15 @@ const getStudentActiveSessions = async (userId: string) => {
     }
 
     const today = getDhakaDateString();
+    await expireStaleSessions({
+        date: today,
+        shift: student.shift,
+        subjectAssignment: {
+            departmentId: student.departmentId,
+            semesterId: student.semesterId,
+        },
+    });
+
     const sessions = await prisma.attendanceSession.findMany({
         where: {
             status: AttendanceSessionStatus.ACTIVE,
@@ -1186,6 +1307,25 @@ const submitWirelessAttendance = async (
 
     if (!session) {
         throw new AppError(httpCode.NOT_FOUND, "Attendance session not found");
+    }
+
+    if (isSessionStale(session)) {
+        await prisma.attendanceSession.updateMany({
+            where: {
+                id: session.id,
+                status: {
+                    in: [
+                        AttendanceSessionStatus.ACTIVE,
+                        AttendanceSessionStatus.PAUSED,
+                    ],
+                },
+            },
+            data: {
+                status: AttendanceSessionStatus.ENDED,
+                endedAt: new Date(),
+            },
+        });
+        session.status = AttendanceSessionStatus.ENDED;
     }
 
     if (session.status !== AttendanceSessionStatus.ACTIVE) {
